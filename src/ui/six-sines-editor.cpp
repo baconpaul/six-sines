@@ -49,6 +49,7 @@ CMRC_DECLARE(sixsines_fonts);
 #include "macro-panel.h"
 #include "spectrum-analyzer.h"
 #include "about-screen.h"
+#include "pauls-music-menu.h"
 #include <sst/jucegui/components/GlyphButton.h>
 #include <sst/jucegui/components/ButtonPainter.h>
 #include <sst/jucegui/component-adapters/DiscreteToReference.h>
@@ -966,6 +967,8 @@ void SixSinesEditor::showPresetPopup()
     p.addItem("Get the Source", []()
               { juce::URL("https://github.com/baconpaul/six-sines/").launchInDefaultBrowser(); });
     p.addSeparator();
+    addPaulsMusicMenu(p);
+    p.addSeparator();
     p.addItem("About Six Sines",
               [w = juce::Component::SafePointer(this)]()
               {
@@ -1384,6 +1387,8 @@ void SixSinesEditor::showNavigationMenu()
                       w->toggleSpectrumAnalyzer();
               });
 
+    p.addSeparator();
+    addPaulsMusicMenu(p);
     p.addSeparator();
     p.addItem("About Six Sines",
               [w = juce::Component::SafePointer(this)]()
