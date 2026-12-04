@@ -15,9 +15,9 @@
 
 // Exercises the patch / patchMain sync seams introduced by the ownership rework:
 //   - Patch::copyValuesFrom (value-only copy used by activate())
-//   - Synth::drainAudioToMainInto (audio -> patchMain main-thread drain)
+//   - MainThreadPatchController::pump (audio -> patchMain main-thread drain)
 //   - processUIQueue (UI -> audio-thread patch)
-//   - paramsFlushMainThread (inactive host param flush -> patchMain)
+//   - paramsFlushMainThread (inactive host param flush -> patchMain, announced to views)
 //   - the DAW session state (dawStateMain) streaming on patchMain
 // No CLAP host is needed: Synth works standalone, and handleParamValue only calls
 // request_callback when clapHost is set (it is null here). Patch is large, so every Patch /
@@ -31,6 +31,7 @@
 #include <vector>
 
 #include "synth/synth.h"
+#include "synth/main_thread_patch_controller.h"
 #include "sst/plugininfra/patch-support/patch_base_clap_adapter.h"
 
 using namespace baconpaul::six_sines;
@@ -180,20 +181,33 @@ TEST_CASE("Audio-thread param change drains back into patchMain", "[patch-sync]"
     REQUIRE(approxEq(engine.patch.paramMap.at(pid)->value, target));
 
     // patchMain is stale until the main thread drains audioToMain.
-    engine.drainAudioToMainInto(engine.patchMain);
+    engine.mainThreadPatchController->pump();
     REQUIRE(approxEq(engine.patchMain.paramMap.at(pid)->value, target));
 }
 
-TEST_CASE("paramsFlushMainThread applies host values to patchMain and forces a UI rebuild",
+namespace
+{
+struct ParamCounter : MainThreadPatchController::Listener
+{
+    std::vector<uint32_t> ids;
+    void paramChanged(uint32_t id, float, MainThreadPatchController::sourceId_t) override
+    {
+        ids.push_back(id);
+    }
+};
+} // namespace
+
+TEST_CASE("paramsFlushMainThread applies host values to patchMain and tells the views",
           "[patch-sync]")
 {
     auto enginePtr = std::make_unique<Synth>(false);
     auto &engine = *enginePtr;
     auto out = makeOut();
+    ParamCounter view;
+    auto sub = engine.mainThreadPatchController->subscribe(view);
 
     const uint32_t pid = engine.patch.output.outputGain.meta.id;
     const float target = 0.5f;
-    const auto rebuildBefore = engine.uiForceRebuild.load();
 
     InputEvents in;
     in.pushParam(pid, target);
@@ -204,28 +218,29 @@ TEST_CASE("paramsFlushMainThread applies host values to patchMain and forces a U
 
     // The value reaches patchMain (the main-thread source of truth) ...
     REQUIRE(approxEq(engine.patchMain.paramMap.at(pid)->value, target));
-    // ... an open editor is told to rebuild (no audio thread to push UPDATE_PARAM) ...
-    REQUIRE(engine.uiForceRebuild.load() == rebuildBefore + 1);
+    // ... an open view hears it (no audio thread to push UPDATE_PARAM) ...
+    REQUIRE(view.ids == std::vector<uint32_t>{pid});
     // ... and the audio-thread `patch` is left untouched.
     REQUIRE_FALSE(approxEq(engine.patch.paramMap.at(pid)->value, target));
 }
 
-TEST_CASE("paramsFlushMainThread with no incoming param values does not bump uiForceRebuild",
+TEST_CASE("paramsFlushMainThread with no incoming param values tells the views nothing",
           "[patch-sync]")
 {
     auto enginePtr = std::make_unique<Synth>(false);
     auto &engine = *enginePtr;
     auto out = makeOut();
-    const auto rebuildBefore = engine.uiForceRebuild.load();
+    ParamCounter view;
+    auto sub = engine.mainThreadPatchController->subscribe(view);
 
     InputEvents in; // empty
     auto inC = in.asClap();
     engine.paramsFlushMainThread(&inC, &out);
 
-    REQUIRE(engine.uiForceRebuild.load() == rebuildBefore);
+    REQUIRE(view.ids.empty());
 }
 
-TEST_CASE("drainAudioToMainInto applies only patch-affecting messages", "[patch-sync]")
+TEST_CASE("pump applies only patch-affecting messages", "[patch-sync]")
 {
     auto enginePtr = std::make_unique<Synth>(false);
     auto &engine = *enginePtr;
@@ -240,7 +255,7 @@ TEST_CASE("drainAudioToMainInto applies only patch-affecting messages", "[patch-
     engine.audioToMain.push({Synth::AudioToMainMsg::SEND_SAMPLE_RATE, 0, 48000.f, 120000.f});
     engine.audioToMain.push({Synth::AudioToMainMsg::MTS_POINTER, 0, 0, 0, nullptr});
 
-    engine.drainAudioToMainInto(engine.patchMain);
+    engine.mainThreadPatchController->pump();
 
     REQUIRE(approxEq(engine.patchMain.paramMap.at(pid)->value, target));
     // The queue is fully consumed (VU / voice count / sample rate / MTS were discarded).
@@ -322,6 +337,6 @@ TEST_CASE("Host automation carrying a clap cookie reaches the audio patch", "[pa
     REQUIRE_FALSE(approxEq(engine.patchMain.paramMap.at(pid)->value, target));
 
     // patchMain catches up only through the queue.
-    engine.drainAudioToMainInto(engine.patchMain);
+    engine.mainThreadPatchController->pump();
     REQUIRE(approxEq(engine.patchMain.paramMap.at(pid)->value, target));
 }

@@ -38,6 +38,7 @@
 #include <sst/jucegui/screens/ScreenHolder.h>
 
 #include "synth/synth.h"
+#include "synth/main_thread_patch_controller.h"
 #include "synth/macro_usage.h"
 #include "presets/preset-manager.h"
 #include "presets/ui-theme-manager.h"
@@ -75,10 +76,13 @@ struct SettingsPanel;
 struct Clipboard;
 struct PresetDataBinding;
 
-struct SixSinesEditor : jcmp::WindowPanel, sst::jucegui::screens::ScreenHolder<SixSinesEditor>
+struct SixSinesEditor : jcmp::WindowPanel,
+                        sst::jucegui::screens::ScreenHolder<SixSinesEditor>,
+                        MainThreadPatchController::Listener
 {
-    // Bound to Synth::patchMain — the editor renders and edits the main-thread source of truth
-    // directly; it does not own a patch copy.
+    MainThreadPatchController &controller;
+    // Bound to Synth::patchMain — the editor renders the main-thread source of truth directly and
+    // writes it through the controller; it does not own a patch copy.
     Patch &patchMainRef;
     // The main-thread side of wavetable handover. The tables themselves hang off patchMainRef's
     // source nodes, so this is only needed to build and publish after a load gesture.
@@ -98,30 +102,34 @@ struct SixSinesEditor : jcmp::WindowPanel, sst::jucegui::screens::ScreenHolder<S
     bool reconcileWavetables();
     ModMatrixConfig modMatrixConfig;
 
-    Synth::audioToMainQueue_t &audioToMain;
+    // for messages that are not patch edits; patch edits go through the controller
     Synth::mainToAudioQueue_T &mainToAudio;
     Synth::audioOutputQueue_t &audioOutputRing;
-    // Set true while this editor idles (owns draining audioToMain); gates the audio thread's
-    // telemetry pushes and its request for onMainThread to drain.
-    std::atomic<bool> &editorActive;
-    // An out-of-band write to patchMain (host stateLoad / preset load) bumps this; idle() notices
-    // the change and rebuilds every widget from patchMain.
-    std::atomic<uint32_t> &uiForceRebuild;
-    uint32_t lastForceRebuild{0};
     const clap_host_t *clapHost{nullptr};
 
-    SixSinesEditor(Patch &patchMain, WavetableHandoff &handoff, TuningHandoff &tuningHandoff,
-                   Synth::audioToMainQueue_t &atou, Synth::mainToAudioQueue_T &utoa,
-                   Synth::audioOutputQueue_t &aor, std::atomic<bool> &editorActive,
-                   std::atomic<uint32_t> &uiForceRebuild, Synth::DawStateMain &dawStateMain,
-                   defaultsProvder_t &defaults, const clap_host_t *ch);
+    SixSinesEditor(MainThreadPatchController &controller, WavetableHandoff &handoff,
+                   TuningHandoff &tuningHandoff, Synth::audioOutputQueue_t &aor,
+                   Synth::DawStateMain &dawStateMain, defaultsProvder_t &defaults,
+                   const clap_host_t *ch);
     virtual ~SixSinesEditor();
+
+    // the editor's own writes carry this id, so the controller does not echo them back
+    MainThreadPatchController::Subscription subscription;
+    MainThreadPatchController::sourceId_t sourceId() const { return subscription.id(); }
+
+    void paramChanged(uint32_t paramId, float value,
+                      MainThreadPatchController::sourceId_t from) override;
+    void patchReplaced(MainThreadPatchController::sourceId_t from) override;
+    void metaChanged(MainThreadPatchController::sourceId_t from) override;
+    bool wantsTelemetry() const override { return true; }
+    void telemetry(const Synth::AudioToMainMsg &msg) override;
+    // repaint the widget showing this param from patchMainRef
+    void refreshParamWidget(uint32_t paramId);
 
     // Rebuild every widget from patchMainRef after an out-of-band load (host stateLoad / preset).
     void rebuildFromPatchMain();
-    // The editor owns dirty state (patchMain is shared). Mark patchMain dirty on a user edit and
-    // light the preset indicator directly — no audio-thread round-trip.
-    void markPatchDirty();
+    // the controller dirties patchMain on an edit and doesn't echo to the editor; mirror it here
+    void showDirtyState();
     // Tell the host to re-read param INFO (name / module). Direct main-thread call, used when a
     // macro rename changes the primary macro param's host-visible name.
     void requestParamInfoRescan();
@@ -289,12 +297,11 @@ struct SixSinesEditor : jcmp::WindowPanel, sst::jucegui::screens::ScreenHolder<S
     // Fired by ModulationComponents after a UI commit of modsource/modtarget.
     std::function<void()> onModulationRoutingChanged{nullptr};
 
-    void setAndSendParamValue(uint32_t id, float value, bool notifyAudio = true,
-                              bool includeBeginEnd = true);
-    void setAndSendParamValue(const Param &p, float value, bool notifyAudio = true,
-                              bool includeBeginEnd = true)
+    // a whole user gesture (begin, set, end) through the controller
+    void setAndSendParamValue(uint32_t id, float value);
+    void setAndSendParamValue(const Param &p, float value)
     {
-        setAndSendParamValue(p.meta.id, value, notifyAudio, includeBeginEnd);
+        setAndSendParamValue(p.meta.id, value);
     }
 
     bool keyPressed(const juce::KeyPress &key) override;

@@ -388,6 +388,7 @@ void MacroSubPanel::commitName()
     // paramsInfo edge from patchMain). The name changed (early-out above guards no-ops), so tell
     // the host to re-read param info directly — no audio-thread round-trip.
     editor.requestParamInfoRescan();
+    editor.controller.notifyMetaChanged(editor.sourceId());
 
     if (editor.macroPanel && index < editor.macroPanel->labels.size() &&
         editor.macroPanel->labels[index])

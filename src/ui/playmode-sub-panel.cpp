@@ -283,7 +283,7 @@ PlayModeSubPanel::PlayModeSubPanel(SixSinesEditor &e) : HasEditor(e)
     addAndMakeVisible(*mpeRangeEditor);
 
     // Refresh widget visuals + dependent enabled-state when the session state changes (a load
-    // bumps uiForceRebuild, whose rebuild calls applyDawExtraState -> these listeners).
+    // fires patchReplaced, whose rebuild calls applyDawExtraState -> these listeners).
     editor.dawExtraStateRefreshListeners.push_back(
         [w = juce::Component::SafePointer(this)]()
         {
@@ -1047,8 +1047,7 @@ void PlayModeSubPanel::showPolyLimitMenu()
                   {
                       if (!w)
                           return;
-                      w->editor.setAndSendParamValue(w->editor.patchMainRef.output.polyLimit, lim,
-                                                     true, true);
+                      w->editor.setAndSendParamValue(w->editor.patchMainRef.output.polyLimit, lim);
                   });
     }
     p.showMenuAsync(juce::PopupMenu::Options().withParentComponent(&editor));

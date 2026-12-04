@@ -941,9 +941,9 @@ void SourceSubPanel::setSelectedIndex(size_t idx)
         if (!w)
             return;
         auto id = w->phaseMapReadPhaseD->pid;
-        w->editor.mainToAudio.push({Synth::MainToAudioMsg::Action::BEGIN_EDIT, id});
+        w->editor.controller.beginEdit(w->editor.sourceId(), id);
         w->phaseMapReadPhaseD->setValueFromGUI(v);
-        w->editor.mainToAudio.push({Synth::MainToAudioMsg::Action::END_EDIT, id});
+        w->editor.controller.endEdit(w->editor.sourceId(), id);
         w->phaseMapReadPhase->repaint();
     };
     readPhaseZero = std::make_unique<jcmp::TextPushButton>();

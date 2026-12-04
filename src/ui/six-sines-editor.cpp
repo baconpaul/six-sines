@@ -118,19 +118,15 @@ namespace jstl = sst::jucegui::style;
 using sheet_t = jstl::StyleSheet;
 static constexpr sheet_t::Class PatchMenu("six-sines.patch-menu");
 
-SixSinesEditor::SixSinesEditor(Patch &patchMain, WavetableHandoff &handoff,
-                               TuningHandoff &tuningHandoff, Synth::audioToMainQueue_t &atou,
-                               Synth::mainToAudioQueue_T &utoa, Synth::audioOutputQueue_t &aor,
-                               std::atomic<bool> &editorActiveIn,
-                               std::atomic<uint32_t> &uiForceRebuildIn,
+SixSinesEditor::SixSinesEditor(MainThreadPatchController &ctrl, WavetableHandoff &handoff,
+                               TuningHandoff &tuningHandoff, Synth::audioOutputQueue_t &aor,
                                Synth::DawStateMain &dawStateMain, defaultsProvder_t &defaults,
                                const clap_host_t *h)
-    : jcmp::WindowPanel(true), patchMainRef(patchMain), wavetableHandoffRef(handoff),
-      tuningHandoffRef(tuningHandoff), audioToMain(atou), mainToAudio(utoa), audioOutputRing(aor),
-      editorActive(editorActiveIn), uiForceRebuild(uiForceRebuildIn), dawStateMainRef(dawStateMain),
+    : jcmp::WindowPanel(true), controller(ctrl), patchMainRef(ctrl.patch()),
+      wavetableHandoffRef(handoff), tuningHandoffRef(tuningHandoff),
+      mainToAudio(ctrl.mainToAudioQueue()), audioOutputRing(aor), dawStateMainRef(dawStateMain),
       defaultsProvider(&defaults), clapHost(h)
 {
-    lastForceRebuild = uiForceRebuild.load();
     setTitle("Six Sines - an Audio Rate Modulation Synthesizer");
     setAccessible(true);
 
@@ -230,9 +226,7 @@ SixSinesEditor::SixSinesEditor(Patch &patchMain, WavetableHandoff &handoff,
 
     idleTimer = std::make_unique<IdleTimer>(*this);
     idleTimer->startTimer(1000. / 60.);
-    // Idle now owns draining audioToMain; mark the editor active so the audio thread gates its
-    // telemetry on us being here and stops asking onMainThread to drain.
-    editorActive = true;
+    subscription = controller.subscribe(*this);
 
     dawExtraStatePushTimer = std::make_unique<DesPushTimer>(*this);
 
@@ -250,6 +244,7 @@ SixSinesEditor::SixSinesEditor(Patch &patchMain, WavetableHandoff &handoff,
         presetDataBinding->setStateForLoadedPreset(loaded);
         this->postPatchChange();
         repaint();
+        controller.notifyPatchReplaced(sourceId());
     };
 
     presetButton = std::make_unique<jcmp::JogUpDownButton>();
@@ -326,15 +321,12 @@ SixSinesEditor::SixSinesEditor(Patch &patchMain, WavetableHandoff &handoff,
 }
 SixSinesEditor::~SixSinesEditor()
 {
+    subscription.reset();
     if (sessionRunAllNodes)
     {
         sessionRunAllNodes = false;
         mainToAudio.push({Synth::MainToAudioMsg::SET_DESIGN_MODE_RUN_ALL, 0, 0.f});
     }
-    // Hand draining of audioToMain back to onMainThread, then stop idling.
-    editorActive = false;
-    if (clapHost)
-        clapHost->request_callback(clapHost);
     idleTimer->stopTimer();
     setLookAndFeel(nullptr);
 }
@@ -347,8 +339,6 @@ void SixSinesEditor::idle()
         setZoomFactor(zoomFactor);
     }
 
-    // An out-of-band load (host stateLoad / preset load) wrote patchMain directly and bumped the
-    // counter. patchMainRef already holds the new state; refresh every widget from it.
     // Cheap and idempotent when nothing changed, so it can just run every idle. This is also
     // what picks up a host stateLoad or preset load: those rewrite patchMain out of band, and
     // the blobs they bring need building before any note can read them.
@@ -372,70 +362,85 @@ void SixSinesEditor::idle()
         }
     }
 
-    auto fr = uiForceRebuild.load();
-    if (fr != lastForceRebuild)
-    {
-        lastForceRebuild = fr;
-        rebuildFromPatchMain();
-    }
-
-    auto aum = audioToMain.pop();
-    while (aum.has_value())
-    {
-        if (aum->action == Synth::AudioToMainMsg::UPDATE_PARAM)
-        {
-            // setAndSendParamValue(..., false) writes patchMainRef (== the model) and refreshes the
-            // widget; the host-automation echo must not dirty or re-notify, hence
-            // notifyAudio=false.
-            setAndSendParamValue(aum->paramId, aum->value, false);
-            if (modRoutingParamIds.count(aum->paramId))
-                recomputeMacroUsage();
-        }
-        else if (aum->action == Synth::AudioToMainMsg::UPDATE_VU)
-        {
-            assert(aum->paramId < numOps + 1);
-            if (aum->paramId == 0)
-                vuMeter->setLevels(aum->value, aum->value2);
-            else
-            {
-                mixerPanel->vuMeters[aum->paramId - 1]->setLevels(aum->value, aum->value2);
-            }
-        }
-        else if (aum->action == Synth::AudioToMainMsg::UPDATE_VOICE_COUNT)
-        {
-            settingsPanel->setVoiceCount(aum->paramId);
-            settingsPanel->repaint();
-        }
-        else if (aum->action == Synth::AudioToMainMsg::SEND_SAMPLE_RATE)
-        {
-            engineSR = aum->value2;
-            hostSR = aum->value;
-            if (spectrumWindow)
-                if (auto *c = dynamic_cast<SpectrumAnalyzerComponent *>(
-                        spectrumWindow->getContentComponent()))
-                    c->setHostSampleRate(hostSR);
-            for (auto &cb : onSampleRateChanged)
-                if (cb)
-                    cb();
-            repaint();
-        }
-        else if (aum->action == Synth::AudioToMainMsg::UPDATE_CPU_USAGE)
-        {
-            settingsPanel->setCpuUsage(aum->value);
-        }
-        else if (aum->action == Synth::AudioToMainMsg::MTS_POINTER)
-        {
-            mtsClient = static_cast<MTSClient *>(const_cast<void *>(aum->dawExtraStatePointer));
-        }
-        else
-        {
-            SXSNLOG("Ignored patch message " << aum->action);
-        }
-        aum = audioToMain.pop();
-    }
+    controller.pump();
 
     if (playModeSubPanel)
         playModeSubPanel->updateTuningStatus();
+}
+
+void SixSinesEditor::paramChanged(uint32_t paramId, float, MainThreadPatchController::sourceId_t)
+{
+    refreshParamWidget(paramId);
+    if (modRoutingParamIds.count(paramId))
+        recomputeMacroUsage();
+}
+
+void SixSinesEditor::patchReplaced(MainThreadPatchController::sourceId_t)
+{
+    rebuildFromPatchMain();
+}
+
+void SixSinesEditor::metaChanged(MainThreadPatchController::sourceId_t)
+{
+    if (!presetDataBinding)
+        return;
+    presetDataBinding->setStateForDisplayName(patchMainRef.name);
+    presetDataBinding->setDirtyState(patchMainRef.dirty);
+    if (macroPanel)
+        for (size_t i = 0; i < numMacros; ++i)
+            macroPanel->refreshLabel(i);
+    if (presetButton)
+        presetButton->repaint();
+}
+
+void SixSinesEditor::telemetry(const Synth::AudioToMainMsg &msg)
+{
+    switch (msg.action)
+    {
+    case Synth::AudioToMainMsg::UPDATE_VU:
+        assert(msg.paramId < numOps + 1);
+        if (msg.paramId == 0)
+            vuMeter->setLevels(msg.value, msg.value2);
+        else
+            mixerPanel->vuMeters[msg.paramId - 1]->setLevels(msg.value, msg.value2);
+        break;
+    case Synth::AudioToMainMsg::UPDATE_VOICE_COUNT:
+        settingsPanel->setVoiceCount(msg.paramId);
+        settingsPanel->repaint();
+        break;
+    case Synth::AudioToMainMsg::SEND_SAMPLE_RATE:
+        engineSR = msg.value2;
+        hostSR = msg.value;
+        if (spectrumWindow)
+            if (auto *c = dynamic_cast<SpectrumAnalyzerComponent *>(
+                    spectrumWindow->getContentComponent()))
+                c->setHostSampleRate(hostSR);
+        for (auto &cb : onSampleRateChanged)
+            if (cb)
+                cb();
+        repaint();
+        break;
+    case Synth::AudioToMainMsg::UPDATE_CPU_USAGE:
+        settingsPanel->setCpuUsage(msg.value);
+        break;
+    case Synth::AudioToMainMsg::MTS_POINTER:
+        mtsClient = static_cast<MTSClient *>(const_cast<void *>(msg.dawExtraStatePointer));
+        break;
+    default:
+        SXSNLOG("Ignored telemetry message " << msg.action);
+        break;
+    }
+}
+
+void SixSinesEditor::refreshParamWidget(uint32_t paramId)
+{
+    auto rit = componentRefreshByID.find(paramId);
+    if (rit != componentRefreshByID.end())
+        rit->second();
+
+    auto pit = componentByID.find(paramId);
+    if (pit != componentByID.end() && pit->second)
+        pit->second->repaint();
 }
 
 void SixSinesEditor::paint(juce::Graphics &g)
@@ -986,6 +991,7 @@ void SixSinesEditor::startSavePatch()
         {
             // Author is main-thread-only patch state; the audio patch never needs it.
             patchMainRef.setAuthor(patchMainRef.defaultAuthor);
+            controller.notifyMetaChanged(sourceId());
         }
         else
         {
@@ -1006,6 +1012,7 @@ void SixSinesEditor::startSavePatch()
                 if (!w)
                     return;
                 w->patchMainRef.setAuthor(replacement);
+                w->controller.notifyMetaChanged(w->sourceId());
                 w->finishSavePatch();
             },
             [w = juce::Component::SafePointer(this)]()
@@ -1084,17 +1091,16 @@ void SixSinesEditor::finishSavePatch()
                                  w->presetDataBinding->setStateForSavedUserPath(pn);
 
                                  // Saving makes the patch clean; update the model, view follows.
-                                 w->patchMainRef.dirty = false;
-                                 w->presetDataBinding->setDirtyState(false);
+                                 w->controller.setDirty(w->sourceId(), false);
+                                 w->showDirtyState();
                                  w->repaint();
                              });
 }
 
 void SixSinesEditor::setPatchNameTo(const std::string &s)
 {
-    memset(patchMainRef.name, 0, sizeof(patchMainRef.name));
-    strncpy(patchMainRef.name, s.c_str(), 255);
     // Name is main-thread-only patch state; the audio patch never needs it.
+    controller.setName(sourceId(), s);
     setPatchNameDisplay();
 }
 
@@ -1133,6 +1139,7 @@ void SixSinesEditor::doSetDefaultAuthor(bool saveAfter)
             w->defaultsProvider->updateUserDefaultValue(Defaults::defaultAuthor, value);
             w->patchMainRef.defaultAuthor = value;
             w->patchMainRef.setAuthor(value);
+            w->controller.notifyMetaChanged(w->sourceId());
             if (saveAfter)
                 w->startSavePatch();
         },
@@ -1140,31 +1147,13 @@ void SixSinesEditor::doSetDefaultAuthor(bool saveAfter)
     displayModalOverlay(std::move(prompt));
 }
 
-void SixSinesEditor::setAndSendParamValue(uint32_t paramId, float value, bool notifyAudio,
-                                          bool sendBeginEnd)
+void SixSinesEditor::setAndSendParamValue(uint32_t paramId, float value)
 {
-    patchMainRef.paramMap[paramId]->value = value;
-
-    auto rit = componentRefreshByID.find(paramId);
-    if (rit != componentRefreshByID.end())
-    {
-        rit->second();
-    }
-
-    auto pit = componentByID.find(paramId);
-    if (pit != componentByID.end() && pit->second)
-        pit->second->repaint();
-
-    if (notifyAudio)
-    {
-        markPatchDirty();
-        if (sendBeginEnd)
-            mainToAudio.push({Synth::MainToAudioMsg::Action::BEGIN_EDIT, paramId});
-        mainToAudio.push({Synth::MainToAudioMsg::Action::SET_PARAM, paramId, value});
-        if (sendBeginEnd)
-            mainToAudio.push({Synth::MainToAudioMsg::Action::END_EDIT, paramId});
-        requestParamsFlush();
-    }
+    controller.beginEdit(sourceId(), paramId);
+    controller.setParam(sourceId(), paramId, value);
+    controller.endEdit(sourceId(), paramId);
+    refreshParamWidget(paramId);
+    showDirtyState();
 }
 
 void SixSinesEditor::setPatchNameDisplay()
@@ -1175,12 +1164,11 @@ void SixSinesEditor::setPatchNameDisplay()
     presetButton->repaint();
 }
 
-void SixSinesEditor::markPatchDirty()
+void SixSinesEditor::showDirtyState()
 {
-    if (patchMainRef.dirty)
+    if (!presetDataBinding || presetDataBinding->isDirty == patchMainRef.dirty)
         return;
-    patchMainRef.dirty = true;
-    presetDataBinding->setDirtyState(true);
+    presetDataBinding->setDirtyState(patchMainRef.dirty);
     if (presetButton)
         presetButton->repaint();
 }
@@ -1718,16 +1706,7 @@ void SixSinesEditor::activateHamburger(bool b)
     singlePanel->repaint();
 }
 
-void SixSinesEditor::requestParamsFlush()
-{
-    if (!clapParamsExtension)
-        clapParamsExtension = static_cast<const clap_host_params_t *>(
-            clapHost->get_extension(clapHost, CLAP_EXT_PARAMS));
-    if (clapParamsExtension)
-    {
-        clapParamsExtension->request_flush(clapHost);
-    }
-}
+void SixSinesEditor::requestParamsFlush() { controller.requestParamsFlush(); }
 
 bool SixSinesEditor::isRunAllNodes() const { return sessionRunAllNodes; }
 

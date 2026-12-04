@@ -14,6 +14,7 @@
  */
 
 #include "synth/synth.h"
+#include "synth/main_thread_patch_controller.h"
 
 #include "dsp/wavetable_io.h"
 
@@ -58,6 +59,9 @@ Synth::Synth(bool mo) : isMultiOut(mo), responder(*this), monoResponder(*this)
     // audio-thread `patch` is never serialised.
     patchMain.dawExtraStateTo = [this](TiXmlElement &e) { toDawExtraState(e, dawStateMain); };
     patchMain.dawExtraStateFrom = [this](TiXmlElement &e) { fromDawExtraState(e, dawStateMain); };
+
+    mainThreadPatchController = std::make_unique<MainThreadPatchController>(
+        patchMain, mainToAudio, audioToMain, telemetryWanted, clapHost);
 
     std::fill(lState.begin(), lState.end(), nullptr);
     std::fill(rState.begin(), rState.end(), nullptr);
@@ -678,7 +682,7 @@ void Synth::processInternal(std::chrono::high_resolution_clock::time_point start
             generated += gen0;
         }
 
-        if (editorActive.load(std::memory_order_relaxed))
+        if (telemetryWanted.load(std::memory_order_relaxed))
         {
             float stp[numOps][2][BS];
             memset(stp, 0, sizeof(stp));
@@ -795,7 +799,7 @@ void Synth::processInternal(std::chrono::high_resolution_clock::time_point start
         }
     }
 
-    if (editorActive.load(std::memory_order_relaxed))
+    if (telemetryWanted.load(std::memory_order_relaxed))
     {
         // Tap host-SR main bus for visualizers (only when someone is listening).
         if (audioOutputRing.subscribed())
@@ -1506,11 +1510,8 @@ void Synth::handleParamValue(Param *p, uint32_t pid, float value)
     AudioToMainMsg au = {AudioToMainMsg::UPDATE_PARAM, pid, value};
     audioToMain.push(au);
 
-    // If no editor is open to drain audioToMain, ask the main thread to drain it into patchMain.
-    // Coalesce so at most one callback is pending per drain. Check the host first so tests (null
-    // host) never flip the flag.
-    if (clapHost && !editorActive.load(std::memory_order_relaxed) &&
-        !mainThreadDrainRequested.exchange(true))
+    // coalesced, so at most one main-thread pump is pending; tests have no host
+    if (clapHost && !mainThreadDrainRequested.exchange(true))
         clapHost->request_callback(clapHost);
 }
 
@@ -1539,40 +1540,9 @@ void Synth::handleAudioThreadParamSideEffects(Param *dest)
     }
 }
 
-bool Synth::handleAudioToMainMessage(Patch &dest, const AudioToMainMsg &m)
-{
-    // Applies the patch-model message (a host-automation param value) to `dest`. Returns true if
-    // handled; false for UI-only telemetry (VU / voice count / CPU / sample rate / MTS) which the
-    // editor idle deals with itself. Name / author / dirty / macro names are UI-owned and never
-    // travel audio -> main.
-    switch (m.action)
-    {
-    case AudioToMainMsg::UPDATE_PARAM:
-    {
-        auto it = dest.paramMap.find(m.paramId);
-        if (it != dest.paramMap.end())
-            it->second->value = m.value;
-    }
-        return true;
-    default:
-        return false;
-    }
-}
-
-void Synth::drainAudioToMainInto(Patch &dest)
-{
-    auto m = audioToMain.pop();
-    while (m.has_value())
-    {
-        handleAudioToMainMessage(dest, *m);
-        m = audioToMain.pop();
-    }
-}
-
 void Synth::paramsFlushMainThread(const clap_input_events_t *in, const clap_output_events_t *out)
 {
-    // host -> plugin: apply incoming param changes in place to patchMain.
-    bool appliedIncoming{false};
+    // host -> plugin: no audio thread to echo these, so the controller applies and announces them
     auto sz = in->size(in);
     for (uint32_t i = 0; i < sz; ++i)
     {
@@ -1580,18 +1550,9 @@ void Synth::paramsFlushMainThread(const clap_input_events_t *in, const clap_outp
         if (ev->space_id == CLAP_CORE_EVENT_SPACE_ID && ev->type == CLAP_EVENT_PARAM_VALUE)
         {
             auto pevt = reinterpret_cast<const clap_event_param_value *>(ev);
-            auto it = patchMain.paramMap.find(pevt->param_id);
-            if (it != patchMain.paramMap.end())
-            {
-                it->second->value = pevt->value;
-                appliedIncoming = true;
-            }
+            mainThreadPatchController->applyHostValue(pevt->param_id, (float)pevt->value);
         }
     }
-    // Inactive: no audio thread is pushing UPDATE_PARAM to refresh an open editor, so treat a
-    // host-driven value change as an out-of-band patchMain write and force the editor to rebuild.
-    if (appliedIncoming)
-        uiForceRebuild++;
 
     // plugin -> host: drain queued UI edits into patchMain and echo automation out. patchMain is
     // not running audio, so values are written directly (no lag). Selector-free patch: audio-only
@@ -1710,14 +1671,9 @@ void Synth::resetSoloState()
 
 void Synth::onMainThread()
 {
-    // When no editor is open, this callback owns draining audioToMain into patchMain so
-    // host-driven param changes stay reflected in the main-thread source of truth. Store the
-    // request flag false before draining so a message arriving mid-drain re-arms a callback.
-    if (!editorActive.load(std::memory_order_relaxed))
-    {
-        mainThreadDrainRequested.store(false);
-        drainAudioToMainInto(patchMain);
-    }
+    // clear first so a message arriving mid-pump re-arms a callback
+    mainThreadDrainRequested.store(false);
+    mainThreadPatchController->pump();
 
     auto flags = onMainRescanFlags.exchange(0, std::memory_order_acquire);
     if (flags == 0 || !clapHost)

@@ -7,6 +7,7 @@ add_executable(six-sines-test
 		output_stage_dsp.cpp
 		mpe_smoothing.cpp
 		patch_sync.cpp
+		main_thread_patch_controller.cpp
 		preset_jog.cpp
 		lfo_unison_random.cpp
 		phase_map_read_phase.cpp
