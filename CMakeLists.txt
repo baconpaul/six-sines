@@ -88,6 +88,16 @@ add_library(${PROJECT_NAME}-impl STATIC
 
 )
 target_include_directories(${PROJECT_NAME}-impl PUBLIC src)
+
+# the clap.embedded-hardware ui; impl links it, and it takes the synth headers back from impl
+add_library(${PROJECT_NAME}-embedded-ui STATIC
+        src/embedded_ui/embedded-editor.cpp
+        src/embedded_ui/embedded-hardware.cpp
+)
+target_link_libraries(${PROJECT_NAME}-embedded-ui PUBLIC
+        clap tiny-pixel::tiny-pixel tiny-pixel::default-font)
+target_link_libraries(${PROJECT_NAME}-embedded-ui PRIVATE ${PROJECT_NAME}-impl)
+target_link_libraries(${PROJECT_NAME}-impl PUBLIC ${PROJECT_NAME}-embedded-ui)
 target_compile_definitions(${PROJECT_NAME}-impl PRIVATE
         PRODUCT_NAME="${PRODUCT_NAME}"
 )

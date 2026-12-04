@@ -52,3 +52,6 @@
 [submodule "libs/sst/tuning-library"]
 	path = libs/sst/tuning-library
 	url = https://github.com/surge-synthesizer/tuning-library
+[submodule "libs/tiny-pixel"]
+	path = libs/tiny-pixel
+	url = https://github.com/baconpaul/tiny-pixel.git

@@ -26,6 +26,7 @@
 #include <cstring>
 #include <string.h>
 #include <clap/clap.h>
+#include <clap/ext/draft/embedded-hardware.h>
 
 namespace baconpaul::six_sines
 {
@@ -38,8 +39,11 @@ extern const clap_plugin *makePlugin(const clap_host *, bool);
 const clap_plugin_descriptor *getDescriptor()
 {
     static const char *features[] = {CLAP_PLUGIN_FEATURE_INSTRUMENT,
-                                     CLAP_PLUGIN_FEATURE_SYNTHESIZER, "Free and Open Source",
-                                     "Audio Rate Modulation", nullptr};
+                                     CLAP_PLUGIN_FEATURE_SYNTHESIZER,
+                                     "Free and Open Source",
+                                     "Audio Rate Modulation",
+                                     CLAP_PLUGIN_FEATURE_EMBEDDED_HARDWARE,
+                                     nullptr};
 
     static char versionNum[1024];
 
@@ -60,8 +64,11 @@ const clap_plugin_descriptor *getDescriptor()
 const clap_plugin_descriptor *getMultiOutDescriptor()
 {
     static const char *features[] = {CLAP_PLUGIN_FEATURE_INSTRUMENT,
-                                     CLAP_PLUGIN_FEATURE_SYNTHESIZER, "Free and Open Source",
-                                     "Audio Rate Modulation", nullptr};
+                                     CLAP_PLUGIN_FEATURE_SYNTHESIZER,
+                                     "Free and Open Source",
+                                     "Audio Rate Modulation",
+                                     CLAP_PLUGIN_FEATURE_EMBEDDED_HARDWARE,
+                                     nullptr};
 
     static char versionNum[1024];
 

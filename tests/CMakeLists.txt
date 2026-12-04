@@ -29,6 +29,7 @@ add_executable(six-sines-test
 		clap_validator_cases.cpp
 		remote_controls.cpp
 		tuning.cpp
+		embedded_ui.cpp
 )
 
 target_link_libraries(six-sines-test
