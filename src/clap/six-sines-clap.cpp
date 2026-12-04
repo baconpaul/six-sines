@@ -22,6 +22,7 @@
 #include "synth/main_thread_patch_controller.h"
 #include "presets/preset-manager.h"
 #include "clap/remote-controls.h"
+#include "embedded_ui/embedded-hardware.h"
 
 #include <clap/helpers/plugin.hxx>
 #include <clap/helpers/host-proxy.hxx>
@@ -71,14 +72,31 @@ struct SixSinesClap : public plugHelper_t, sst::clap_juce_shim::EditorProvider
         clapJuceShim->setResizable(true);
 
         remotePages = buildRemotePages(engine->patchMain);
+
+        embeddedHardware =
+            std::make_unique<embedded_ui::EmbeddedHardware>(*engine->mainThreadPatchController);
     }
     virtual ~SixSinesClap() {};
 
     std::unique_ptr<Synth> engine;
+    // after engine, so it goes first
+    std::unique_ptr<embedded_ui::EmbeddedHardware> embeddedHardware;
     std::vector<RemotePage> remotePages;
     size_t blockPos{0};
 
+    static embedded_ui::EmbeddedHardware &embeddedFrom(const clap_plugin_t *p)
+    {
+        auto *base = static_cast<plugHelper_t *>(p->plugin_data);
+        return *static_cast<SixSinesClap *>(base)->embeddedHardware;
+    }
+
   protected:
+    bool init() noexcept override
+    {
+        embeddedHardware->init(_host.host());
+        return true;
+    }
+
     bool activate(double sampleRate, uint32_t minFrameCount,
                   uint32_t maxFrameCount) noexcept override
     {
@@ -669,6 +687,8 @@ struct SixSinesClap : public plugHelper_t, sst::clap_juce_shim::EditorProvider
             static clap_plugin_auv2_param_ordering_t auv2po{auv2_get_param_order};
             return &auv2po;
         }
+        if (strcmp(id, CLAP_EXT_EMBEDDED_HARDWARE) == 0)
+            return embedded_ui::pluginExtension<&SixSinesClap::embeddedFrom>();
 
         return nullptr;
     }

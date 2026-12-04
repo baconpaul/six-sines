@@ -41,3 +41,7 @@ endif()
 add_subdirectory(clap-libs/clap-wrapper)
 
 add_subdirectory(libsamplerate)
+
+set(TINY_PIXEL_BUILD_TESTS OFF CACHE BOOL "not ours to test")
+set(TINY_PIXEL_BUILD_EXAMPLES OFF CACHE BOOL "no examples")
+add_subdirectory(tiny-pixel EXCLUDE_FROM_ALL)
