@@ -20,6 +20,7 @@
 #include <clap/helpers/plugin.hh>
 #include "synth/synth.h"
 #include "presets/preset-manager.h"
+#include "clap/remote-controls.h"
 
 #include <clap/helpers/plugin.hxx>
 #include <clap/helpers/host-proxy.hxx>
@@ -67,10 +68,13 @@ struct SixSinesClap : public plugHelper_t, sst::clap_juce_shim::EditorProvider
 
         clapJuceShim = std::make_unique<sst::clap_juce_shim::ClapJuceShim>(this);
         clapJuceShim->setResizable(true);
+
+        remotePages = buildRemotePages(engine->patchMain);
     }
     virtual ~SixSinesClap() {};
 
     std::unique_ptr<Synth> engine;
+    std::vector<RemotePage> remotePages;
     size_t blockPos{0};
 
   protected:
@@ -388,6 +392,24 @@ struct SixSinesClap : public plugHelper_t, sst::clap_juce_shim::EditorProvider
         Synth::MainToAudioMsg des{Synth::MainToAudioMsg::SET_AUDIO_DAW_STATE};
         des.audioDawState = engine->dawStateMain.audio;
         engine->mainToAudio.push(des);
+        return true;
+    }
+
+    bool implementRemoteControls() const noexcept override { return true; }
+    uint32_t remoteControlsPageCount() noexcept override { return remotePages.size(); }
+    bool remoteControlsPageGet(uint32_t pageIndex,
+                               clap_remote_controls_page_t *page) noexcept override
+    {
+        if (pageIndex >= remotePages.size())
+            return false;
+        const auto &rp = remotePages[pageIndex];
+        strncpy(page->section_name, rp.section.c_str(), CLAP_NAME_SIZE - 1);
+        page->section_name[CLAP_NAME_SIZE - 1] = 0;
+        strncpy(page->page_name, rp.page.c_str(), CLAP_NAME_SIZE - 1);
+        page->page_name[CLAP_NAME_SIZE - 1] = 0;
+        page->page_id = pageIndex;
+        page->is_for_preset = false;
+        std::copy(rp.params.begin(), rp.params.end(), page->param_ids);
         return true;
     }
 

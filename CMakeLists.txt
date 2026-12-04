@@ -46,6 +46,7 @@ add_library(${PROJECT_NAME}-impl STATIC
         src/clap/six-sines-clap.cpp
         src/clap/six-sines-clap-entry-impl.cpp
         src/clap/preset-discovery-impl.cpp
+        src/clap/remote-controls.cpp
 
         src/ui/six-sines-editor.cpp
         src/ui/about-screen.cpp
