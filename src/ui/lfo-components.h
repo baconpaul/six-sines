@@ -331,9 +331,9 @@ template <typename Comp, typename Patch> struct LFOComponents
         {
             auto id = patch.lfoSeqSteps[row].meta.id;
             if (se)
-                editor.mainToAudio.push({Synth::MainToAudioMsg::Action::BEGIN_EDIT, id});
+                editor.controller.beginEdit(editor.sourceId(), id);
             else
-                editor.mainToAudio.push({Synth::MainToAudioMsg::Action::END_EDIT, id});
+                editor.controller.endEdit(editor.sourceId(), id);
         }
     };
 

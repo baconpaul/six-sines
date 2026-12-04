@@ -303,7 +303,7 @@ TEST_CASE("An out-of-band rebuild does not relocate onto a same-named factory pr
 
     b.setValueFromGUI(userIndexOf(sp.pm, "MyFolder/EP 3.sxsnp"));
 
-    // what rebuildFromPatchMain does when uiForceRebuild fires: patchMain carries only the name
+    // what rebuildFromPatchMain does on patchReplaced: patchMain carries only the name
     b.setStateForDisplayName("EP 3");
 
     REQUIRE(b.getValueAsString() == label("MyFolder", "EP 3"));

@@ -54,9 +54,9 @@ MixerPanel::MixerPanel(SixSinesEditor &e) : jcmp::NamedPanel("Mixer"), HasEditor
         {
             if (!w)
                 return;
-            w->editor.setAndSendParamValue(w->editor.patchMainRef.mixerNodes[i].active.meta.id, true,
+            w->editor.setAndSendParamValue(w->editor.patchMainRef.mixerNodes[i].active.meta.id,
                                            true);
-            w->editor.setAndSendParamValue(w->editor.patchMainRef.sourceNodes[i].active.meta.id, true,
+            w->editor.setAndSendParamValue(w->editor.patchMainRef.sourceNodes[i].active.meta.id,
                                            true);
             w->optionalAllSoundsOffOnToggle();
             w->repaint();

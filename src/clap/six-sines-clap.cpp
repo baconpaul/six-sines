@@ -19,6 +19,7 @@
 
 #include <clap/helpers/plugin.hh>
 #include "synth/synth.h"
+#include "synth/main_thread_patch_controller.h"
 #include "presets/preset-manager.h"
 #include "clap/remote-controls.h"
 
@@ -331,12 +332,8 @@ struct SixSinesClap : public plugHelper_t, sst::clap_juce_shim::EditorProvider
     bool implementsState() const noexcept override { return true; }
     bool stateSave(const clap_ostream *ostream) noexcept override
     {
-        // patchMain is authoritative. If no editor is open to keep it current, drain any pending
-        // audio-thread updates into it first (we are the only consumer then). With the editor open,
-        // the idle owns the queue, so patchMain can lag the audio thread by up to one idle tick
-        // during an automation burst — a window of inconsistency, not a race.
-        if (!engine->editorActive.load())
-            engine->drainAudioToMainInto(engine->patchMain);
+        // catch patchMain up with anything the audio thread has sent
+        engine->mainThreadPatchController->pump();
 
         return sst::plugininfra::patch_support::patchToOutStream(engine->patchMain, ostream, true);
     }
@@ -370,7 +367,6 @@ struct SixSinesClap : public plugHelper_t, sst::clap_juce_shim::EditorProvider
             publishSclKbm({}, {}, engine->tuningHandoff, tuningErr);
         }
         engine->dawStateMain = loadedState;
-        engine->uiForceRebuild++; // an open editor rebuilds from patchMain
 
         if (isActive())
         {
@@ -392,6 +388,8 @@ struct SixSinesClap : public plugHelper_t, sst::clap_juce_shim::EditorProvider
         Synth::MainToAudioMsg des{Synth::MainToAudioMsg::SET_AUDIO_DAW_STATE};
         des.audioDawState = engine->dawStateMain.audio;
         engine->mainToAudio.push(des);
+        engine->mainThreadPatchController->notifyPatchReplaced(
+            MainThreadPatchController::hostSource);
         return true;
     }
 
@@ -515,7 +513,6 @@ struct SixSinesClap : public plugHelper_t, sst::clap_juce_shim::EditorProvider
                     // no PresetManager here to place the file in the user tree, so record no
                     // preset rather than leaving the previous one standing
                     engine->dawStateMain.main.recordPreset();
-                    engine->uiForceRebuild++;
 
                     if (isActive())
                         Synth::sendEntirePatchToAudio(engine->patchMain, engine->mainToAudio,
@@ -525,6 +522,8 @@ struct SixSinesClap : public plugHelper_t, sst::clap_juce_shim::EditorProvider
                         _host.paramsRescan(CLAP_PARAM_RESCAN_VALUES | CLAP_PARAM_RESCAN_TEXT);
                         _host.paramsRescan(CLAP_PARAM_RESCAN_INFO);
                     }
+                    engine->mainThreadPatchController->notifyPatchReplaced(
+                        MainThreadPatchController::hostSource);
                     return true;
                 }
                 else
@@ -555,7 +554,8 @@ struct SixSinesClap : public plugHelper_t, sst::clap_juce_shim::EditorProvider
             auto loaded = presets::PresetManager::LoadedPreset::factory(p.first, p.second);
             engine->dawStateMain.main.recordPreset(loaded.sessionKind(), loaded.category,
                                                    loaded.sessionPath());
-            engine->uiForceRebuild++;
+            engine->mainThreadPatchController->notifyPatchReplaced(
+                MainThreadPatchController::hostSource);
             return true;
         }
         return false;
@@ -569,9 +569,8 @@ struct SixSinesClap : public plugHelper_t, sst::clap_juce_shim::EditorProvider
     std::unique_ptr<juce::Component> createEditor() override
     {
         auto res = std::make_unique<baconpaul::six_sines::ui::SixSinesEditor>(
-            engine->patchMain, engine->wavetableHandoff, engine->tuningHandoff, engine->audioToMain,
-            engine->mainToAudio, engine->audioOutputRing, engine->editorActive,
-            engine->uiForceRebuild, engine->dawStateMain, *engine->defaultsProvider, _host.host());
+            *engine->mainThreadPatchController, engine->wavetableHandoff, engine->tuningHandoff,
+            engine->audioOutputRing, engine->dawStateMain, *engine->defaultsProvider, _host.host());
 
         res->onZoomChanged = [this](auto f)
         {

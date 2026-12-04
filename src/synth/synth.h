@@ -52,6 +52,8 @@ class TiXmlElement;
 
 namespace baconpaul::six_sines
 {
+struct MainThreadPatchController;
+
 struct Synth
 {
     static constexpr size_t defaultBlockSize{defaultEngineBlockSize};
@@ -637,15 +639,12 @@ struct Synth
     using audioOutputQueue_t = sst::cpputils::StereoRingBuffer<float, 1024 * 128>;
     audioOutputQueue_t audioOutputRing;
 
-    // Set true while an editor idles (it owns draining audioToMain). Gates the audio thread's
-    // telemetry pushes and its request for onMainThread to drain.
-    std::atomic<bool> editorActive{false};
-    // Coalesces request_callback: the audio thread flips it so at most one onMainThread drain is
-    // pending while no editor is open.
+    // set by the controller while a subscriber wants VU / voice count / CPU
+    std::atomic<bool> telemetryWanted{false};
+    // the one main-thread writer of patchMain; see main_thread_patch_controller.h
+    std::unique_ptr<MainThreadPatchController> mainThreadPatchController;
+    // coalesces request_callback so at most one onMainThread pump is pending
     std::atomic<bool> mainThreadDrainRequested{false};
-    // Bumped on an out-of-band write to patchMain (host stateLoad / preset load / an inactive
-    // paramsFlush) so an open editor rebuilds every widget from patchMain on its next idle.
-    std::atomic<uint32_t> uiForceRebuild{0};
     sst::basic_blocks::dsp::UIComponentLagHandler lagHandler;
 
     // Snap every lagged param to its settled value and clear the active lag set. Audio-thread-safe
@@ -661,16 +660,6 @@ struct Synth
         }
         paramLagSet.removeAll();
     }
-
-    // Applies a patch-model audioToMain message (a host-automation param value) to `dest`. Returns
-    // true if handled, false for UI-only telemetry (VU / voice count / CPU / sample rate / MTS)
-    // which the editor idle handles itself. Static: it only touches `dest`, so the editor (which
-    // has no Synth handle) can call it too, and drainAudioToMainInto shares it.
-    static bool handleAudioToMainMessage(Patch &dest, const AudioToMainMsg &m);
-
-    // Main-thread drain of audioToMain into a target patch (patchMain), discarding the UI-only
-    // messages. Used when no editor is open (onMainThread, stateSave, tests).
-    void drainAudioToMainInto(Patch &dest);
 
     // Main-thread paramsFlush (plugin INACTIVE): apply incoming host events in place to patchMain
     // and echo queued UI edits to the host. Never touches `patch`.

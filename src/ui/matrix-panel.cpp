@@ -104,9 +104,9 @@ MatrixPanel::MatrixPanel(SixSinesEditor &e) : jcmp::NamedPanel("Matrix"), HasEdi
         {
             if (!w)
                 return;
-            w->editor.setAndSendParamValue(w->editor.patchMainRef.matrixNodes[i].active.meta.id, true,
+            w->editor.setAndSendParamValue(w->editor.patchMainRef.matrixNodes[i].active.meta.id,
                                            true);
-            w->editor.setAndSendParamValue(w->editor.patchMainRef.sourceNodes[si].active.meta.id, true,
+            w->editor.setAndSendParamValue(w->editor.patchMainRef.sourceNodes[si].active.meta.id,
                                            true);
             w->optionalAllSoundsOffOnToggle();
             w->repaint();

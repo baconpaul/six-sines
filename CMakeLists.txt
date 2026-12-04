@@ -79,6 +79,7 @@ add_library(${PROJECT_NAME}-impl STATIC
         src/dsp/wavetable_io.cpp
 
         src/synth/synth.cpp
+        src/synth/main_thread_patch_controller.cpp
         src/synth/voice.cpp
         src/synth/patch.cpp
         src/synth/mod_matrix.cpp
