@@ -380,6 +380,18 @@ void SixSinesEditor::patchReplaced(MainThreadPatchController::sourceId_t)
     rebuildFromPatchMain();
 }
 
+void SixSinesEditor::forcedSampleRateStrategyChanged(MainThreadPatchController::sourceId_t)
+{
+    if (playModeSubPanel)
+        playModeSubPanel->setEnabledState();
+}
+
+void SixSinesEditor::forcedEngineBlockSizeChanged(MainThreadPatchController::sourceId_t)
+{
+    if (playModeSubPanel)
+        playModeSubPanel->setEnabledState();
+}
+
 void SixSinesEditor::metaChanged(MainThreadPatchController::sourceId_t)
 {
     if (!presetDataBinding)

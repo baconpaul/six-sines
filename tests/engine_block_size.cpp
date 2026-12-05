@@ -24,6 +24,7 @@
 #include "synth/patch.h"
 #include "synth/synth.h"
 #include "synth/voice.h"
+#include "synth/main_thread_patch_controller.h"
 
 using namespace baconpaul::six_sines;
 
@@ -193,4 +194,27 @@ TEST_CASE("A block size switch reuses voices built up front", "[block-size]")
     setBlockSize(*s, EBS_8);
     processUntilBlockSize(*s, 8);
     REQUIRE(s->voices == first8);
+}
+
+TEST_CASE("The instance's forced block size wins over the patch", "[block-size]")
+{
+    auto s = makeSineSynth(EBS_8);
+    auto &ctrl = *s->mainThreadPatchController;
+
+    ctrl.setForcedEngineBlockSize(MainThreadPatchController::hostSource, EBS_32);
+    processUntilBlockSize(*s, 32);
+    REQUIRE(s->blockSize == 32);
+
+    // the patch asking for another size changes nothing while forced
+    setBlockSize(*s, EBS_16);
+    playSeconds(*s, 0.05);
+    REQUIRE(s->blockSize == 32);
+
+    ctrl.setForcedEngineBlockSize(MainThreadPatchController::hostSource, -1);
+    processUntilBlockSize(*s, 16);
+    REQUIRE(s->blockSize == 16);
+
+    // anything but a block size follows the patch
+    ctrl.setForcedEngineBlockSize(MainThreadPatchController::hostSource, 7);
+    REQUIRE(ctrl.forcedEngineBlockSize() == -1);
 }

@@ -25,6 +25,8 @@
 #include <clap/clap.h>
 #include <clap/ext/draft/embedded-hardware.h>
 
+#include "synth/synth.h"
+
 namespace baconpaul::six_sines
 {
 struct MainThreadPatchController;
@@ -32,12 +34,19 @@ struct MainThreadPatchController;
 
 namespace baconpaul::six_sines::embedded_ui
 {
+// arm linux boards cannot afford oversampling or small blocks, so a hardware host there starts lean
+#if defined(__linux__) && (defined(__aarch64__) || defined(__arm__))
+static constexpr bool hardwareHostDefaultsToLightEngine{true};
+#else
+static constexpr bool hardwareHostDefaultsToLightEngine{false};
+#endif
+
 struct EmbeddedEditor;
 
 // clap.embedded-hardware: finds the controls and screen, and runs an EmbeddedEditor on it
 struct EmbeddedHardware
 {
-    explicit EmbeddedHardware(MainThreadPatchController &controller);
+    EmbeddedHardware(MainThreadPatchController &controller, Synth::MainDawState &dawState);
     ~EmbeddedHardware();
 
     // opts in through clap.event-registry; inert in a host without the extension
@@ -74,6 +83,9 @@ struct EmbeddedHardware
         East,
         L1,
         R1,
+        // jog presets, so they skip the widget tree
+        L2,
+        R2,
         numButtons
     };
 
@@ -88,6 +100,7 @@ struct EmbeddedHardware
     bool anyDirectionHeld() const;
 
     MainThreadPatchController &controller;
+    Synth::MainDawState &dawState;
     const clap_host_t *host{nullptr};
     const clap_host_embedded_hardware_t *hostHw{nullptr};
     uint16_t space{UINT16_MAX};

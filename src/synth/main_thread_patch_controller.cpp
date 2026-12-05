@@ -112,6 +112,28 @@ void MainThreadPatchController::notifyPatchReplaced(sourceId_t from)
     post({Event::REPLACED, 0, 0, from});
 }
 
+void MainThreadPatchController::setForcedSampleRateStrategy(sourceId_t from, int strategy)
+{
+    if (strategy != SR_1X && strategy != SR_2X)
+        strategy = -1;
+    if (strategy == forcedStrategy)
+        return;
+    forcedStrategy = strategy;
+    mainToAudio.push({Synth::MainToAudioMsg::SET_FORCED_SAMPLE_RATE_STRATEGY, 0, (float)strategy});
+    post({Event::FORCED_RATE, 0, 0, from});
+}
+
+void MainThreadPatchController::setForcedEngineBlockSize(sourceId_t from, int ebs)
+{
+    if (ebs != EBS_8 && ebs != EBS_16 && ebs != EBS_32)
+        ebs = -1;
+    if (ebs == forcedBlockSize)
+        return;
+    forcedBlockSize = ebs;
+    mainToAudio.push({Synth::MainToAudioMsg::SET_FORCED_ENGINE_BLOCK_SIZE, 0, (float)ebs});
+    post({Event::FORCED_BLOCK_SIZE, 0, 0, from});
+}
+
 MainThreadPatchController::Subscription MainThreadPatchController::subscribe(Listener &l)
 {
     auto id = nextId++;
@@ -188,6 +210,12 @@ void MainThreadPatchController::deliver(const Event &e)
             break;
         case Event::META:
             l->metaChanged(e.from);
+            break;
+        case Event::FORCED_RATE:
+            l->forcedSampleRateStrategyChanged(e.from);
+            break;
+        case Event::FORCED_BLOCK_SIZE:
+            l->forcedEngineBlockSizeChanged(e.from);
             break;
         }
     }

@@ -73,8 +73,8 @@ struct SixSinesClap : public plugHelper_t, sst::clap_juce_shim::EditorProvider
 
         remotePages = buildRemotePages(engine->patchMain);
 
-        embeddedHardware =
-            std::make_unique<embedded_ui::EmbeddedHardware>(*engine->mainThreadPatchController);
+        embeddedHardware = std::make_unique<embedded_ui::EmbeddedHardware>(
+            *engine->mainThreadPatchController, engine->dawStateMain.main);
     }
     virtual ~SixSinesClap() {};
 
@@ -104,6 +104,9 @@ struct SixSinesClap : public plugHelper_t, sst::clap_juce_shim::EditorProvider
         // session state (MPE / smoothing) is seeded at construction and thereafter reaches the
         // audio thread only through the SET_AUDIO_DAW_STATE queue, so it is not touched here.
         engine->patch.copyValuesFrom(engine->patchMain);
+        engine->forcedSampleRateStrategy =
+            engine->mainThreadPatchController->forcedSampleRateStrategy();
+        engine->forcedEngineBlockSize = engine->mainThreadPatchController->forcedEngineBlockSize();
         engine->setSampleRate(sampleRate);
         return true;
     }

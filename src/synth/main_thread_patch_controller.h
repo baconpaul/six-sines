@@ -44,6 +44,10 @@ struct MainThreadPatchController
         virtual void patchReplaced(sourceId_t from) {}
         // name, dirty, author or macro names
         virtual void metaChanged(sourceId_t from) {}
+        // the instance's oversampling override
+        virtual void forcedSampleRateStrategyChanged(sourceId_t from) {}
+        // the instance's block size override
+        virtual void forcedEngineBlockSizeChanged(sourceId_t from) {}
 
         // read once, at subscribe
         virtual bool wantsTelemetry() const { return false; }
@@ -96,6 +100,14 @@ struct MainThreadPatchController
     // the caller has already rewritten patchMain and moved the audio thread
     void notifyPatchReplaced(sourceId_t from);
 
+    // an instance setting, never streamed: a SampleRateStrategy run whatever the patch says,
+    // or -1 to follow the patch
+    int forcedSampleRateStrategy() const { return forcedStrategy; }
+    void setForcedSampleRateStrategy(sourceId_t from, int strategy);
+    // likewise an EngineBlockSize, or -1 to follow the patch
+    int forcedEngineBlockSize() const { return forcedBlockSize; }
+    void setForcedEngineBlockSize(sourceId_t from, int ebs);
+
     Subscription subscribe(Listener &l);
 
     // the only consumer of audioToMain; idempotent, so call it from any main-thread tick
@@ -114,7 +126,9 @@ struct MainThreadPatchController
         {
             PARAM,
             REPLACED,
-            META
+            META,
+            FORCED_RATE,
+            FORCED_BLOCK_SIZE
         } kind;
         uint32_t paramId{0};
         float value{0};
@@ -141,6 +155,8 @@ struct MainThreadPatchController
     const clap_host_t *const &host;
     const clap_host_params_t *hostParams{nullptr};
     const clap_host_state_t *hostState{nullptr};
+    int forcedStrategy{forcedSampleRateStrategyDefault};
+    int forcedBlockSize{-1};
 
     std::vector<Slot> slots;
     sourceId_t nextId{hostSource + 1};

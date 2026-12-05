@@ -74,6 +74,8 @@ struct Synth
     SampleRateStrategy sampleRateStrategy{SampleRateStrategy::SR_110120};
     // when >= 0 the engine runs this strategy whatever the patch says
     int forcedSampleRateStrategy{forcedSampleRateStrategyDefault};
+    // when >= 0 an EngineBlockSize the engine runs whatever the patch says
+    int forcedEngineBlockSize{-1};
     ResamplerEngine resamplerEngine{ResamplerEngine::SRC_FAST};
     // 2x and 1x run at an exact multiple of the host rate and ignore the resampler engine
     inline bool usesHostMultiple() const
@@ -608,7 +610,11 @@ struct Synth
             // Adopt the wavetable the main thread parked in WavetableStore staging slot
             // `paramId`. Only the slot index crosses, so the message stays POD; see
             // WavetableStore for why that is and how the slot cannot be overwritten early.
-            SET_WAVETABLE
+            SET_WAVETABLE,
+            // value is a SampleRateStrategy to run whatever the patch says, or -1 to follow it
+            SET_FORCED_SAMPLE_RATE_STRATEGY,
+            // value is an EngineBlockSize to run whatever the patch says, or -1 to follow it
+            SET_FORCED_ENGINE_BLOCK_SIZE
         } action;
         uint32_t paramId{0};
         float value{0};

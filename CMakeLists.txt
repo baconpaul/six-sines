@@ -92,6 +92,8 @@ target_include_directories(${PROJECT_NAME}-impl PUBLIC src)
 # the clap.embedded-hardware ui; impl links it, and it takes the synth headers back from impl
 add_library(${PROJECT_NAME}-embedded-ui STATIC
         src/embedded_ui/embedded-editor.cpp
+        src/embedded_ui/segmented-switch.cpp
+        src/embedded_ui/glyph-button.cpp
         src/embedded_ui/embedded-hardware.cpp
 )
 target_link_libraries(${PROJECT_NAME}-embedded-ui PUBLIC

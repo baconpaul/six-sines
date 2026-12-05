@@ -130,7 +130,7 @@ struct PlayModeSubPanel : juce::Component, HasEditor
     std::unique_ptr<PatchDiscrete> srStratD;
     std::unique_ptr<jcmp::JogUpDownButton> rsEng;
     std::unique_ptr<PatchDiscrete> rsEngD;
-    std::unique_ptr<jcmp::Label> forcedRateLabel;
+    std::unique_ptr<jcmp::Label> forcedRateLabel, forcedBlockLabel;
 
     std::unique_ptr<jcmp::MultiSwitch> forceRate;
     std::unique_ptr<PatchDiscrete> forceRateD;
