@@ -16,6 +16,7 @@
 #include "embedded-hardware.h"
 
 #include <cstring>
+#include <iterator>
 #include <vector>
 
 #include <clap/ext/event-registry.h>
@@ -37,7 +38,8 @@ bool coversPanel(clap_id eventPanel, clap_id panel)
     return eventPanel == CLAP_INVALID_ID || eventPanel == panel;
 }
 
-// d-pad, south, east, L1, R1 in the order of EmbeddedHardware::Button; A (east) is Edit
+// d-pad, south, east, L1, R1 in the order of EmbeddedHardware::Button; A (east) is Edit. L2
+// and R2 have no tree input
 constexpr tpx::Input buttonInputs[] = {tpx::Input::Up,       tpx::Input::Down,    tpx::Input::Left,
                                        tpx::Input::Right,    tpx::Input::Back,    tpx::Input::Edit,
                                        tpx::Input::PagePrev, tpx::Input::PageNext};
@@ -48,7 +50,10 @@ bool isPixels(const char *api)
 }
 } // namespace
 
-EmbeddedHardware::EmbeddedHardware(MainThreadPatchController &c) : controller(c) {}
+EmbeddedHardware::EmbeddedHardware(MainThreadPatchController &c, Synth::MainDawState &d)
+    : controller(c), dawState(d)
+{
+}
 
 EmbeddedHardware::~EmbeddedHardware() = default;
 
@@ -66,6 +71,11 @@ void EmbeddedHardware::init(const clap_host_t *h)
     hostHw = eh;
     space = s;
     readHardware();
+    if (hardwareHostDefaultsToLightEngine)
+    {
+        controller.setForcedSampleRateStrategy(MainThreadPatchController::hostSource, SR_1X);
+        controller.setForcedEngineBlockSize(MainThreadPatchController::hostSource, EBS_32);
+    }
 }
 
 void EmbeddedHardware::readHardware()
@@ -137,6 +147,12 @@ void EmbeddedHardware::readHardware()
                 break;
             case CLAP_EMBEDDED_HARDWARE_INPUT_R1:
                 take(buttons[R1], e);
+                break;
+            case CLAP_EMBEDDED_HARDWARE_INPUT_L2:
+                take(buttons[L2], e);
+                break;
+            case CLAP_EMBEDDED_HARDWARE_INPUT_R2:
+                take(buttons[R2], e);
                 break;
             default:
                 break;
@@ -225,6 +241,12 @@ void EmbeddedHardware::buttonEvent(clap_id id, bool pressed)
         held[i] = pressed;
         if (!editor)
             return;
+        if (i == L2 || i == R2)
+        {
+            if (pressed)
+                editor->jogPreset(i == L2 ? -1 : 1);
+            return;
+        }
         if (pressed && anyDirectionHeld())
             lastTick = std::chrono::steady_clock::now();
         editor->root().input({buttonInputs[i], pressed});
@@ -242,7 +264,7 @@ void EmbeddedHardware::releaseHeld()
         if (!held[i])
             continue;
         held[i] = false;
-        if (editor)
+        if (editor && i < (int)std::size(buttonInputs))
             editor->root().input({buttonInputs[i], false});
     }
 }
@@ -317,7 +339,8 @@ bool EmbeddedHardware::displayOpen(clap_id display,
         return false;
     screenWidth = (int)config->width;
     screenHeight = (int)config->height;
-    editor = std::make_unique<EmbeddedEditor>(controller, screenWidth, screenHeight);
+    editor =
+        std::make_unique<EmbeddedEditor>(controller, dawState, host, screenWidth, screenHeight);
     editor->onNeedsFrame = [this]() { requestFrame(); };
     displayIsOpen = true;
     updateDisplayLive();

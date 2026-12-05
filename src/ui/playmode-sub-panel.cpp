@@ -451,8 +451,7 @@ PlayModeSubPanel::PlayModeSubPanel(SixSinesEditor &e) : HasEditor(e)
 
     auto &out = editor.patchMainRef.output;
     createComponent(editor, *this, out.sampleRateStrategy, srStrat, srStratD);
-    if (forcedSampleRateStrategyDefault < 0)
-        addAndMakeVisible(*srStrat);
+    addChildComponent(*srStrat);
     createComponent(editor, *this, out.resampleEngine, rsEng, rsEngD);
     addAndMakeVisible(*rsEng);
 
@@ -464,7 +463,7 @@ PlayModeSubPanel::PlayModeSubPanel(SixSinesEditor &e) : HasEditor(e)
 
     createComponent(editor, *this, out.engineBlockSize, blockSize, blockSizeD);
     blockSize->direction = jcmp::MultiSwitch::HORIZONTAL;
-    addAndMakeVisible(*blockSize);
+    addChildComponent(*blockSize);
 
     createComponent(editor, *this, out.saturationType, satType, satTypeD);
     addAndMakeVisible(*satType);
@@ -525,11 +524,8 @@ PlayModeSubPanel::PlayModeSubPanel(SixSinesEditor &e) : HasEditor(e)
     mkLabel(highpassLabel, "High Pass:");
     mkLabel(outGainLabel, "Output:");
     mkLabel(downsamplerLabel, "Downsampler:");
-    if (forcedSampleRateStrategyDefault >= 0)
-        mkLabel(forcedRateLabel,
-                forcedSampleRateStrategyDefault == SR_2X ? "2x Host (build forced)"
-                                                         : "1x Host (build forced)",
-                juce::Justification::centredLeft);
+    mkLabel(forcedRateLabel, "", juce::Justification::centredLeft);
+    mkLabel(forcedBlockLabel, "", juce::Justification::centredLeft);
 
     uiSectionTitle = std::make_unique<jcmp::RuledLabel>();
     uiSectionTitle->setText("User Interface");
@@ -703,10 +699,7 @@ void PlayModeSubPanel::resized()
         row.add(jlo::Component(*blockSize).expandToFill());
         pathCol.add(row);
     }
-    if (forcedRateLabel)
-        pathCol.add(stageRow(sampleRateLabel, forcedRateLabel));
-    else
-        pathCol.add(stageRow(sampleRateLabel, srStrat));
+    pathCol.add(stageRow(sampleRateLabel, srStrat));
     pathCol.add(stageRow(ultrasonicLabel, ultrasonicFilter));
     pathCol.add(stageRow(saturationLabel, satType, satDrive.get()));
     {
@@ -755,6 +748,9 @@ void PlayModeSubPanel::resized()
     outer.add(uiCol);
 
     outer.doLayout();
+    // takes the strategy's place when the instance is forced
+    forcedRateLabel->setBounds(srStrat->getBounds());
+    forcedBlockLabel->setBounds(blockSize->getBounds());
 }
 
 void PlayModeSubPanel::setUltrasonicLabel()
@@ -1014,16 +1010,32 @@ void PlayModeSubPanel::setEnabledState()
     zohPreFilter->setEnabled(brOn);
     zohPreFilterLabel->setEnabled(brOn);
 
-    // a 2x or 1x engine has no oversampled rate or resampler; a forced build ignores the patch
-    auto buildForced = forcedSampleRateStrategyDefault >= 0;
-    auto forced =
-        buildForced || (int)std::round(editor.patchMainRef.output.forceSampleRate.value) != FSR_HI;
-    forceRate->setEnabled(!buildForced);
-    forceRateLabel->setEnabled(!buildForced);
+    // a 2x or 1x engine has no oversampled rate or resampler; a forced instance ignores the patch
+    auto instanceForced = editor.controller.forcedSampleRateStrategy();
+    auto forced = instanceForced >= 0 ||
+                  (int)std::round(editor.patchMainRef.output.forceSampleRate.value) != FSR_HI;
+    forceRate->setEnabled(instanceForced < 0);
+    forceRateLabel->setEnabled(instanceForced < 0);
+    srStrat->setVisible(instanceForced < 0);
+    forcedRateLabel->setVisible(instanceForced >= 0);
+    if (instanceForced >= 0)
+        forcedRateLabel->setText(std::string(instanceForced == SR_2X ? "2x Host" : "1x Host") +
+                                 (instanceForced == forcedSampleRateStrategyDefault
+                                      ? " (build forced)"
+                                      : " (forced on device)"));
     srStrat->setEnabled(!forced);
     sampleRateLabel->setEnabled(!forced);
     rsEng->setEnabled(!forced);
     downsamplerLabel->setEnabled(!forced);
+
+    auto blockForced = editor.controller.forcedEngineBlockSize();
+    blockSize->setVisible(blockForced < 0);
+    forcedBlockLabel->setVisible(blockForced >= 0);
+    if (blockForced >= 0)
+        forcedBlockLabel->setText(std::string(blockForced == EBS_32   ? "32"
+                                              : blockForced == EBS_16 ? "16"
+                                                                      : "8") +
+                                  " (forced on device)");
 
     sclKbmButton->setEnabled(editor.dawStateMainRef.audio.tuningMode == TM_SCL_KBM);
 

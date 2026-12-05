@@ -121,6 +121,8 @@ struct SixSinesEditor : jcmp::WindowPanel,
                       MainThreadPatchController::sourceId_t from) override;
     void patchReplaced(MainThreadPatchController::sourceId_t from) override;
     void metaChanged(MainThreadPatchController::sourceId_t from) override;
+    void forcedSampleRateStrategyChanged(MainThreadPatchController::sourceId_t from) override;
+    void forcedEngineBlockSizeChanged(MainThreadPatchController::sourceId_t from) override;
     bool wantsTelemetry() const override { return true; }
     void telemetry(const Synth::AudioToMainMsg &msg) override;
     // repaint the widget showing this param from patchMainRef

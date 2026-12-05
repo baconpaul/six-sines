@@ -22,6 +22,7 @@
 #include "dsp/sintable.h"
 #include "synth/patch.h"
 #include "synth/synth.h"
+#include "synth/main_thread_patch_controller.h"
 
 using namespace baconpaul::six_sines;
 
@@ -155,6 +156,32 @@ TEST_CASE("A patch picks 2x or 1x with forceSampleRate", "[engine-rate]")
 
     s->patch.output.forceSampleRate.value = (float)FSR_HI;
     s->reapplyControlSettings();
+    REQUIRE(s->engineSampleRate == 120000.0);
+}
+
+TEST_CASE("The instance's forced rate reaches the engine through the queue", "[engine-rate]")
+{
+    auto s = makeSineSynth(-1, 0.f);
+    auto &c = *s->mainThreadPatchController;
+    REQUIRE(s->engineSampleRate == 120000.0);
+
+    auto settle = [&s](double rate)
+    {
+        for (int i = 0; i < 1000 && s->engineSampleRate != rate; ++i)
+            s->process(nullptr);
+    };
+
+    c.setForcedSampleRateStrategy(MainThreadPatchController::hostSource, SR_1X);
+    REQUIRE(s->engineSampleRate == 120000.0);
+    settle(hostRate);
+    REQUIRE(s->engineSampleRate == hostRate);
+
+    c.setForcedSampleRateStrategy(MainThreadPatchController::hostSource, SR_2X);
+    settle(2 * hostRate);
+    REQUIRE(s->engineSampleRate == 2 * hostRate);
+
+    c.setForcedSampleRateStrategy(MainThreadPatchController::hostSource, -1);
+    settle(120000.0);
     REQUIRE(s->engineSampleRate == 120000.0);
 }
 

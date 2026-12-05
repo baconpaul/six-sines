@@ -1179,6 +1179,18 @@ void Synth::processUIQueue(const clap_output_events_t *outq)
             applyAudioDawState(audioDawState);
         }
         break;
+        case MainToAudioMsg::SET_FORCED_SAMPLE_RATE_STRATEGY:
+        {
+            forcedSampleRateStrategy = (int)std::round(uiM->value);
+            reapplyControlSettings();
+        }
+        break;
+        case MainToAudioMsg::SET_FORCED_ENGINE_BLOCK_SIZE:
+        {
+            forcedEngineBlockSize = (int)std::round(uiM->value);
+            reapplyControlSettings();
+        }
+        break;
         }
         uiM = mainToAudio.pop();
     }
@@ -1224,7 +1236,9 @@ void Synth::reapplyControlSettings()
 
     monoValues.legacyDsp = patch.output.legacyDsp.value > 0.5f;
 
-    switch ((int)std::round(patch.output.engineBlockSize.value))
+    auto ebs = forcedEngineBlockSize >= 0 ? forcedEngineBlockSize
+                                          : (int)std::round(patch.output.engineBlockSize.value);
+    switch (ebs)
     {
     case EBS_16:
         pendingBlockSize = 16;
