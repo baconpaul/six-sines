@@ -304,7 +304,7 @@ SixSinesEditor::SixSinesEditor(MainThreadPatchController &ctrl, WavetableHandoff
     auto defaultZoomPct = 100;
     if (auto *d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
     {
-        auto sz = d->totalArea;
+        auto sz = d->logicalBounds;
         if (sz.getWidth() <= 1366 && sz.getHeight() <= 768)
             defaultZoomPct = 90;
     }
