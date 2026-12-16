@@ -120,6 +120,36 @@ struct PatchContinuous : jdat::Continuous
     float getMin() const override { return p->meta.minVal; }
     float getMax() const override { return p->meta.maxVal; }
 
+    bool isTemposynced() const { return tsPowerPartner && tsPowerPartner->getValue(); }
+    void setValueFromGUIQuantized(const float &f) override
+    {
+        // a synced value snaps to the note table, not the param's quantization
+        if (!isTemposynced() && p->meta.supportsQuantization())
+            setValueFromGUI(p->meta.quantize(f));
+        else
+            setValueFromGUI(f);
+    }
+    float getQuantizedStepSize() const override
+    {
+        using pmd = sst::basic_blocks::params::ParamMetaData;
+        // these scales quantize in display units, not stored ones
+        auto plain = p->meta.displayScale != pmd::CUBED_AS_DECIBEL &&
+                     p->meta.displayScale != pmd::SCALED_OFFSET_EXP;
+        if (plain && p->meta.quantization == pmd::Quantization::CUSTOM_INTERVAL &&
+            p->meta.quantizationParam > 0)
+            return p->meta.quantizationParam;
+        if (plain && p->meta.quantization == pmd::Quantization::CUSTOM_STEP_COUNT &&
+            p->meta.quantizationParam > 0)
+            return getMinMaxRange() / p->meta.quantizationParam;
+        return getMinMaxRange() / 10.f;
+    }
+    float getWheelNotchStepSize() const override
+    {
+        if (isTemposynced())
+            return 0.f;
+        return p->meta.wheelNotchStep;
+    }
+
     jdat::Discrete *tsPowerPartner{nullptr};
     void setTemposyncPowerPartner(jdat::Discrete *d) { tsPowerPartner = d; }
 
