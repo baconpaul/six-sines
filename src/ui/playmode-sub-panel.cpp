@@ -90,21 +90,15 @@ struct SteppedJogButton : jcmp::JogUpDownButton
             applyJog(dir);
     }
 
-    void mouseWheelMove(const juce::MouseEvent &, const juce::MouseWheelDetails &w) override
+    void mouseWheelMove(const juce::MouseEvent &e, const juce::MouseWheelDetails &w) override
     {
-        auto thresh = 0.05;
-        wheel0 += w.deltaY;
-        if (wheel0 > thresh)
-        {
-            applyJog(-1);
-            wheel0 = 0;
-        }
-        if (wheel0 < -thresh)
-        {
-            applyJog(1);
-            wheel0 = 0;
-        }
-        onWheelEditOccurred();
+        namespace jutil = sst::jucegui::util;
+        auto steps =
+            jutil::sensedSteps(wheelDetentAcc(jutil::valueDetents(e, w)), jutil::WheelSense::LIST);
+        for (int i = 0; i < std::abs(steps); ++i)
+            applyJog(steps > 0 ? 1 : -1);
+        if (onWheelEditOccurred)
+            onWheelEditOccurred();
     }
 
     void showPopup(const juce::ModifierKeys &m) override
