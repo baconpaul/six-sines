@@ -1165,6 +1165,8 @@ void SixSinesEditor::setAndSendParamValue(uint32_t paramId, float value)
     controller.setParam(sourceId(), paramId, value);
     controller.endEdit(sourceId(), paramId);
     refreshParamWidget(paramId);
+    if (modRoutingParamIds.count(paramId))
+        recomputeMacroUsage();
     showDirtyState();
 }
 
