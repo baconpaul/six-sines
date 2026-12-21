@@ -234,7 +234,16 @@ std::vector<FactoryWavetableLibrary> factoryWavetableLibraries()
         static const std::string sxt{"Surge XT"};
         for (auto userLocal : {true, false})
         {
-            auto root = sst::plugininfra::paths::bestLibrarySharedFolderPathFor(sxt, userLocal);
+            fs::path root;
+            try
+            {
+                root = sst::plugininfra::paths::bestLibrarySharedFolderPathFor(sxt, userLocal);
+            }
+            catch (const std::runtime_error &)
+            {
+                // no home, so no per-user install
+                continue;
+            }
             if (root.empty() || !fs::is_directory(root))
                 continue;
             auto before = res.size();
