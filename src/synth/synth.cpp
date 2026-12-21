@@ -27,6 +27,7 @@
 
 #include "libMTSClient.h"
 
+#include <iostream>
 #include <new>
 
 namespace baconpaul::six_sines
@@ -152,6 +153,19 @@ Synth::~Synth()
             src_delete(rs);
 }
 
+// no home directory (a service with no HOME and no account): keep user data in a temp folder
+static fs::path noHomeFolder(const char *why)
+{
+    static const fs::path folder = [why]
+    {
+        auto f = sst::plugininfra::paths::createTemporaryDirectory("SixSines");
+        std::cerr << "Six Sines: " << why << ". Keeping user data in " << f.u8string()
+                  << " until it is cleared." << std::endl;
+        return f;
+    }();
+    return folder;
+}
+
 fs::path Synth::userDocumentsPath()
 {
     try
@@ -171,6 +185,10 @@ fs::path Synth::userDocumentsPath()
     catch (const fs::filesystem_error &e)
     {
         SXSNLOG("Unable to resolve user documents path: " << e.what());
+    }
+    catch (const std::runtime_error &e)
+    {
+        return noHomeFolder(e.what());
     }
     return {};
 }
