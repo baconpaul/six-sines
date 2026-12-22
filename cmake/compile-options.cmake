@@ -6,9 +6,11 @@ if (APPLE)
     set(CMAKE_OBJCXX_VISIBILITY_PRESET hidden)
 endif()
 
+# typed cache entry, else miniz's option() discards the override
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "Never want shared if not specified")
-if (${BUILD_SHARED_LIBS})
-    message(WARNING "You have set BUILD_SHARED_LIBS to ON. This is an untested and unlikedly to work config")
+if (BUILD_SHARED_LIBS)
+    message(WARNING "Overriding BUILD_SHARED_LIBS=ON: Six Sines always links its libraries statically")
+    set(BUILD_SHARED_LIBS OFF)
 endif()
 
 set(CMAKE_CXX_EXTENSIONS OFF)
