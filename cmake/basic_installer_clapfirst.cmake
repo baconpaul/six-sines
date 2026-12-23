@@ -85,44 +85,50 @@ function(add_clapfirst_installer)
 
         add_dependencies(${TGT} ${TGT}_wincollect)
 
-        add_custom_command(
-            TARGET ${TGT}
-            POST_BUILD
-            USES_TERMINAL
-            WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
-            COMMAND ${CMAKE_COMMAND} -E echo Building zip for windoes
-            COMMAND ${CMAKE_COMMAND} -E make_directory installer
-            COMMAND 7z a -r installer/${INST_ZIP} ${WINCOL}
-        )
+        # ${TGT} restages, which would overwrite the files ci has signed,
+        # so _winpackage runs the same packaging without the build dependencies
+        add_custom_target(${TGT}_winpackage)
 
-        if (TARGET innosetup::compiler)
-            message(STATUS "Ejecting innosetup installer rules")
-            add_dependencies(${TGT} innosetup::compiler)
-
+        foreach (PKG ${TGT} ${TGT}_winpackage)
             add_custom_command(
-                    TARGET ${TGT}
-                    POST_BUILD
-                    USES_TERMINAL
-                    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
-                    COMMAND ${CMAKE_COMMAND} -E echo Building exe installer for windows with $<TARGET_PROPERTY:innosetup::compiler,IMPORTED_LOCATION> compiler
-                    COMMAND ${CMAKE_COMMAND} -E make_directory installer
-                    COMMAND innosetup::compiler
-                        /O"${CMAKE_BINARY_DIR}/installer"
-                        /F"${WIN_INSTALLER}"
-                        /DName="${PRODUCT_NAME}"
-                        /DNameCondensed="${PRODUCT_NAME}"
-                        /DVersion="${INST_VERSION}"
-                        /DID="2cfbe819-3947-4c10-93cc-03a2896fdfec"
-                        /DPublisher="BaconPaul"
-                        /DCLAP /DVST3 /DVST3_IS_SINGLE_FILE /DSA
-                        /DIcon="${CMAKE_SOURCE_DIR}/resources/icon/SixSinesIcon.ico"
-                        /DBanner="${CMAKE_SOURCE_DIR}/resources/SideQuestBanner.png"
-                        /DArch="x64compatible"
-                        /DLicense="${CMAKE_SOURCE_DIR}/resources/LICENSE_GPL3"
-                        /DStagedAssets="${WINCOL}"
-                        "$<TARGET_PROPERTY:innosetup::compiler,INSTALL_SCRIPT>"
+                TARGET ${PKG}
+                POST_BUILD
+                USES_TERMINAL
+                WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+                COMMAND ${CMAKE_COMMAND} -E echo Building zip for windoes
+                COMMAND ${CMAKE_COMMAND} -E make_directory installer
+                COMMAND 7z a -r installer/${INST_ZIP} ${WINCOL}
             )
-        endif()
+
+            if (TARGET innosetup::compiler)
+                message(STATUS "Ejecting innosetup installer rules")
+                add_dependencies(${PKG} innosetup::compiler)
+
+                add_custom_command(
+                        TARGET ${PKG}
+                        POST_BUILD
+                        USES_TERMINAL
+                        WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+                        COMMAND ${CMAKE_COMMAND} -E echo Building exe installer for windows with $<TARGET_PROPERTY:innosetup::compiler,IMPORTED_LOCATION> compiler
+                        COMMAND ${CMAKE_COMMAND} -E make_directory installer
+                        COMMAND innosetup::compiler
+                            /O"${CMAKE_BINARY_DIR}/installer"
+                            /F"${WIN_INSTALLER}"
+                            /DName="${PRODUCT_NAME}"
+                            /DNameCondensed="${PRODUCT_NAME}"
+                            /DVersion="${INST_VERSION}"
+                            /DID="2cfbe819-3947-4c10-93cc-03a2896fdfec"
+                            /DPublisher="BaconPaul"
+                            /DCLAP /DVST3 /DVST3_IS_SINGLE_FILE /DSA
+                            /DIcon="${CMAKE_SOURCE_DIR}/resources/icon/SixSinesIcon.ico"
+                            /DBanner="${CMAKE_SOURCE_DIR}/resources/SideQuestBanner.png"
+                            /DArch="x64compatible"
+                            /DLicense="${CMAKE_SOURCE_DIR}/resources/LICENSE_GPL3"
+                            /DStagedAssets="${WINCOL}"
+                            "$<TARGET_PROPERTY:innosetup::compiler,INSTALL_SCRIPT>"
+                )
+            endif()
+        endforeach()
 
     else ()
         message(STATUS "Basic Installer: Target is installer/${OBXF_ZIP}")

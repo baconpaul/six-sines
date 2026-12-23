@@ -22,6 +22,13 @@ jobs:
   build_plugin:
     name: Build - ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    # the azure credential only trusts jobs in this environment
+    environment: ${{ matrix.name == 'windows-x64' && github.repository_owner == 'baconpaul' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && 'windows-signing' || '' }}
+    permissions:
+      contents: read
+      id-token: write  # azure login
+    env:
+      SIGN_WINDOWS: ${{ matrix.name == 'windows-x64' && github.repository_owner == 'baconpaul' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
     strategy:
       matrix:
         include:
@@ -89,8 +96,58 @@ jobs:
           cmake --build ./build --config Debug --target six-sines-test --parallel 3
           ./build/tests/six-sines-test
 
+      # sign before packaging, so the zip and the installer hold signed copies
+      - name: Build Windows binaries
+        if: env.SIGN_WINDOWS == 'true'
+        run: |
+          cmake -S . -B ./build ${{ matrix.cmake_args }} -DCMAKE_BUILD_TYPE=Release -DCOPY_AFTER_BUILD=FALSE  -DGITHUB_ACTIONS_BUILD=TRUE
+          cmake --build ./build --config Release --target ${TARGET_NAME}-installer_wincollect --parallel 3
+
+      - name: Log in to Azure
+        if: env.SIGN_WINDOWS == 'true'
+        uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Sign Windows binaries
+        if: env.SIGN_WINDOWS == 'true'
+        uses: azure/artifact-signing-action@v2
+        with:
+          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: oss-baconpaul
+          certificate-profile-name: oss-public-trust
+          files-folder: ${{ github.workspace }}/build/${{ env.TARGET_NAME }}_assets/installer_copy
+          files-folder-filter: clap,vst3,exe
+
+      - name: Package Windows installer
+        if: env.SIGN_WINDOWS == 'true'
+        run: cmake --build ./build --config Release --target ${TARGET_NAME}-installer_winpackage
+
+      - name: Sign Windows installer
+        if: env.SIGN_WINDOWS == 'true'
+        uses: azure/artifact-signing-action@v2
+        with:
+          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: oss-baconpaul
+          certificate-profile-name: oss-public-trust
+          files-folder: ${{ github.workspace }}/build/installer
+          files-folder-filter: exe
+
+      # restaging while packaging would silently drop a signature
+      - name: Check Windows signatures
+        if: env.SIGN_WINDOWS == 'true'
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem "build/${env:TARGET_NAME}_assets/installer_copy" -File) + @(Get-ChildItem build/installer -Filter *.exe)
+          $sigs = @($files | ForEach-Object { Get-AuthenticodeSignature -LiteralPath $_.FullName })
+          $sigs | Format-List Path, Status, StatusMessage, SignerCertificate, TimeStamperCertificate
+          if ($sigs.Count -ne 4) { throw "Expected 4 files, found $($sigs.Count)" }
+          if ($sigs | Where-Object { $_.Status -ne 'Valid' -or -not $_.TimeStamperCertificate }) { throw "Unsigned or untimestamped files" }
+
       - name: Build release version
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && env.SIGN_WINDOWS != 'true'
         run: |
           export MAC_SIGNING_CERT="${{ secrets.MAC_SIGNING_CERT_NAME }}"
           export MAC_INSTALLING_CERT="${{ secrets.MAC_INSTALLING_CERT_NAME }}"
