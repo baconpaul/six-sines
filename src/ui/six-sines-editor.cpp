@@ -410,15 +410,16 @@ void SixSinesEditor::telemetry(const Synth::AudioToMainMsg &msg)
     switch (msg.action)
     {
     case Synth::AudioToMainMsg::UPDATE_VU:
+    {
         assert(msg.paramId < numOps + 1);
-        if (msg.paramId == 0)
-            vuMeter->setLevels(msg.value, msg.value2);
-        else
-            mixerPanel->vuMeters[msg.paramId - 1]->setLevels(msg.value, msg.value2);
+        auto &vu = msg.paramId == 0 ? vuMeter : mixerPanel->vuMeters[msg.paramId - 1];
+        // setLevels always repaints
+        if (vu->L != msg.value || vu->R != msg.value2)
+            vu->setLevels(msg.value, msg.value2);
         break;
+    }
     case Synth::AudioToMainMsg::UPDATE_VOICE_COUNT:
         settingsPanel->setVoiceCount(msg.paramId);
-        settingsPanel->repaint();
         break;
     case Synth::AudioToMainMsg::SEND_SAMPLE_RATE:
         engineSR = msg.value2;

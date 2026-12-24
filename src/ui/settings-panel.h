@@ -34,7 +34,15 @@ struct SettingsPanel : jcmp::NamedPanel, HasEditor
     void beginEdit();
     void clearHighlight();
 
-    void setVoiceCount(int vc) { voiceCount->setText("Voices: " + std::to_string(vc)); }
+    void setVoiceCount(int vc)
+    {
+        if (vc != lastVoiceCount)
+        {
+            voiceCount->setText("Voices: " + std::to_string(vc));
+            repaint();
+            lastVoiceCount = vc;
+        }
+    }
     void setCpuUsage(double cpu)
     {
         if (std::round(cpu) != std::round(lastCpu))
@@ -48,6 +56,7 @@ struct SettingsPanel : jcmp::NamedPanel, HasEditor
     std::unique_ptr<jcmp::Label> voiceCount;
     std::unique_ptr<jcmp::Label> cpuLabel;
     double lastCpu{-2000};
+    int lastVoiceCount{-1};
 
     bool isPlayScreenShowing{false};
     bool suppressPowerOff{false};

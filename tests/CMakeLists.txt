@@ -13,6 +13,7 @@ add_executable(six-sines-test
 		phase_map_read_phase.cpp
 		sintable.cpp
 		oscillator_spectrum.cpp
+		spectrogram_image.cpp
 		wavetable_build.cpp
 		wavetable_io.cpp
 		wavetable_store.cpp
