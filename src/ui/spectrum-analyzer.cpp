@@ -33,6 +33,10 @@ namespace
 constexpr float dbMin = -96.f;
 constexpr float dbMax = 0.f;
 
+// both are under half a pixel
+constexpr float peakFloor = 1e-3f;
+constexpr float scopeFloor = 1e-3f;
+
 float magToNorm(float mag)
 {
     auto db = 20.f * std::log10(std::max(mag, 1e-12f));
@@ -84,6 +88,7 @@ SpectrumAnalyzerComponent::SpectrumAnalyzerComponent(Synth::audioOutputQueue_t &
     lastSavedModeIdx = savedMode;
 
     applyMode(savedMode);
+    startTimer(repaintIntervalMs);
 }
 
 void SpectrumAnalyzerComponent::setHostSampleRate(float sr)
@@ -103,7 +108,7 @@ void SpectrumAnalyzerComponent::setSkin(const SixSinesSkin &s)
     // re-propagate it to the child widgets (e.g. the always-on-top toggle) and repaint.
     if (auto st = style())
         setStyle(st);
-    repaint();
+    requestRepaint();
 }
 
 SpectrumAnalyzerComponent::~SpectrumAnalyzerComponent()
@@ -155,7 +160,11 @@ void SpectrumAnalyzerComponent::mouseDown(const juce::MouseEvent &e)
     m.showMenuAsync(juce::PopupMenu::Options());
 }
 
-void SpectrumAnalyzerComponent::handleAsyncUpdate() { repaint(); }
+void SpectrumAnalyzerComponent::timerCallback()
+{
+    if (repaintRequested.exchange(false))
+        repaint();
+}
 
 void SpectrumAnalyzerComponent::applyMode(int newIdx)
 {
@@ -188,6 +197,10 @@ void SpectrumAnalyzerComponent::applyMode(int newIdx)
     scopeWaitingForTrigger = false;
     scopePrev = 0.f;
 
+    // the cleared history is already blank
+    blankHops = spectrogramColumns;
+    displaySettled = false;
+
     {
         std::lock_guard<std::mutex> lk(snapshotMutex);
         columns.assign((size_t)spectrogramColumns * numBins, 0.f);
@@ -195,7 +208,7 @@ void SpectrumAnalyzerComponent::applyMode(int newIdx)
         latestLine.assign(numBins, 0.f);
         peakLine.assign(numBins, 0.f);
         scopeFrame.assign(scopeFrameLen, 0.f);
-        spectrumVersion.fetch_add(1, std::memory_order_relaxed);
+        lastPaintedSpectrumVersion = spectrumVersion.load(std::memory_order_relaxed);
     }
 
     // Paint-side scratch resized once per mode change so paint never allocates.
@@ -204,9 +217,7 @@ void SpectrumAnalyzerComponent::applyMode(int newIdx)
     paintPeak.assign(numBins, 0.f);
     paintScope.assign(scopeFrameLen, 0.f);
     paintNextColumn = 0;
-    cachedSpecImage = juce::Image();
-    cachedSpecImageW = 0;
-    lastPaintedSpectrumVersion = (uint32_t)-1;
+    spectrogram.invalidate();
 
     auto framePeriod = (float)hopSize / hostSampleRate;
     constexpr float halfLife = 1.2f;
@@ -223,7 +234,7 @@ void SpectrumAnalyzerComponent::applyMode(int newIdx)
         defaults->updateUserDefaultValue(Defaults::spectrumAnalysisMode, modeIdx);
         lastSavedModeIdx = modeIdx;
     }
-    repaint();
+    requestRepaint();
 }
 
 void SpectrumAnalyzerComponent::setScopeScale(int s)
@@ -231,7 +242,7 @@ void SpectrumAnalyzerComponent::setScopeScale(int s)
     scopeScale = s;
     if (defaults)
         defaults->updateUserDefaultValue(Defaults::spectrumScopeScale, s);
-    repaint();
+    requestRepaint();
 }
 
 void SpectrumAnalyzerComponent::analysisThreadMain()
@@ -265,11 +276,16 @@ void SpectrumAnalyzerComponent::analysisThreadMain()
                 scopeBuilding[scopeFill++] = m;
                 if (scopeFill >= scopeFrameLen)
                 {
+                    auto audible = [](float s) { return std::fabs(s) > scopeFloor; };
+                    bool visible =
+                        std::any_of(scopeBuilding.begin(), scopeBuilding.end(), audible) ||
+                        std::any_of(scopeFrame.begin(), scopeFrame.end(), audible);
                     {
                         std::lock_guard<std::mutex> lk(snapshotMutex);
                         std::copy(scopeBuilding.begin(), scopeBuilding.end(), scopeFrame.begin());
                     }
-                    triggerAsyncUpdate();
+                    if (visible)
+                        requestRepaint();
                     scopeWaitingForTrigger = true;
                 }
             }
@@ -303,6 +319,7 @@ void SpectrumAnalyzerComponent::analysisThreadMain()
         for (int b = 0; b < numBins; ++b)
             col[b] = magToNorm(fftScratch[b] * scale);
 
+        bool peaksCleared{true};
         {
             std::lock_guard<std::mutex> lk(snapshotMutex);
             auto *dst = columns.data() + (size_t)nextColumn * numBins;
@@ -310,31 +327,24 @@ void SpectrumAnalyzerComponent::analysisThreadMain()
             nextColumn = (nextColumn + 1) % spectrogramColumns;
             std::copy(col.begin(), col.end(), latestLine.begin());
             for (int b = 0; b < numBins; ++b)
-                peakLine[b] = std::max(col[b], peakLine[b] * peakDecay);
+            {
+                auto held = peakLine[b] * peakDecay;
+                peakLine[b] = std::max(col[b], held < peakFloor ? 0.f : held);
+                peaksCleared = peaksCleared && peakLine[b] <= 0.f;
+            }
             spectrumVersion.fetch_add(1, std::memory_order_relaxed);
         }
-        triggerAsyncUpdate();
+
+        bool blank = std::all_of(col.begin(), col.end(), [](float v) { return v <= 0.f; });
+        blankHops = blank ? std::min(blankHops + 1, spectrogramColumns) : 0;
+        bool wasSettled = displaySettled;
+        displaySettled = blankHops == spectrogramColumns && peaksCleared;
+        // the hop that settles still paints, so the cleared state is what stays up
+        if (!displaySettled || !wasSettled)
+            requestRepaint();
 
         newSamples = 0;
     }
-}
-
-float SpectrumAnalyzerComponent::magInRange(const float *c, float b0, float b1) const
-{
-    int ib0 = std::max(0, (int)std::floor(b0));
-    int ib1 = std::min(numBins - 1, (int)std::ceil(b1));
-    if (b1 - b0 < 1.f && ib0 + 1 < numBins)
-    {
-        // Sub-bin: linear interp between adjacent bins.
-        auto bf = 0.5f * (b0 + b1);
-        int bi = std::clamp((int)std::floor(bf), 0, numBins - 2);
-        auto f = bf - bi;
-        return c[bi] * (1.f - f) + c[bi + 1] * f;
-    }
-    float v = 0.f;
-    for (int b = ib0; b <= ib1; ++b)
-        v = std::max(v, c[b]);
-    return v;
 }
 
 void SpectrumAnalyzerComponent::paint(juce::Graphics &g)
@@ -348,18 +358,9 @@ void SpectrumAnalyzerComponent::paint(juce::Graphics &g)
     auto gridMid = bg.interpolatedWith(frameCol, 0.8f);  // emphasized scope centre line
     auto labelCol = skin.get(LC::Label);
     auto insetBg = skin.isDark() ? bg.darker(0.4f) : bg.darker(0.08f); // scope inset fill
-    const std::array<juce::Colour, 5> stops{
-        skin.get(LC::AnalyzerStop0), skin.get(LC::AnalyzerStop1), skin.get(LC::AnalyzerStop2),
-        skin.get(LC::AnalyzerStop3), skin.get(LC::AnalyzerStop4)};
-    // Spectrogram colormap: lerp across the five stops at paint time.
-    auto colorFor = [&stops](float t) -> juce::Colour
-    {
-        t = std::clamp(t, 0.f, 1.f);
-        auto x = t * 4.f;
-        int i = std::min((int)x, 3);
-        auto f = x - i;
-        return stops[i].interpolatedWith(stops[i + 1], f);
-    };
+    const SpectrogramImage::stops_t stops{skin.get(LC::AnalyzerStop0), skin.get(LC::AnalyzerStop1),
+                                          skin.get(LC::AnalyzerStop2), skin.get(LC::AnalyzerStop3),
+                                          skin.get(LC::AnalyzerStop4)};
 
     g.fillAll(bg);
 
@@ -396,68 +397,41 @@ void SpectrumAnalyzerComponent::paint(juce::Graphics &g)
             std::copy(scopeFrame.begin(), scopeFrame.end(), paintScope.begin());
         if (snapVersion != lastPaintedSpectrumVersion)
         {
-            if (paintCols.size() == columns.size())
-                std::copy(columns.begin(), columns.end(), paintCols.begin());
+            auto fresh = (int)std::min(snapVersion - lastPaintedSpectrumVersion,
+                                       (uint32_t)spectrogramColumns);
+            for (int i = 1; i <= fresh; ++i)
+            {
+                auto idx = (nextColumn + spectrogramColumns - i) % spectrogramColumns;
+                auto from = columns.begin() + (size_t)idx * numBins;
+                std::copy(from, from + numBins, paintCols.begin() + (size_t)idx * numBins);
+            }
             if (paintLine.size() == latestLine.size())
                 std::copy(latestLine.begin(), latestLine.end(), paintLine.begin());
             if (paintPeak.size() == peakLine.size())
                 std::copy(peakLine.begin(), peakLine.end(), paintPeak.begin());
             paintNextColumn = nextColumn;
+            lastPaintedSpectrumVersion = snapVersion;
         }
     }
 
     if (snapNumBins == 0)
         return;
 
-    auto colDataAt = [&](int idx) { return paintCols.data() + (size_t)idx * snapNumBins; };
-
-    // Log-frequency mapping shared by spectrogram (y) and line plot (x).
-    constexpr float fmin = 20.f;
-    auto fmax = std::max(hostSampleRate * 0.5f, fmin * 2.f);
-    auto logRatio = std::log(fmax / fmin);
-    auto freqAt = [&](float t) { return fmin * std::exp(t * logRatio); };
-    auto tAt = [&](float f) { return std::log(f / fmin) / logRatio; };
-    auto binAt = [&](float f) { return f * (float)snapFftSize / hostSampleRate; };
+    LogFrequencyMap freqMap(hostSampleRate, snapFftSize);
+    constexpr float fmin = LogFrequencyMap::fmin;
+    auto fmax = freqMap.fmax;
+    auto freqAt = [&](float t) { return freqMap.freqAt(t); };
+    auto tAt = [&](float f) { return freqMap.tAt(f); };
+    auto binAt = [&](float f) { return freqMap.binAt(f); };
 
     // Spectrogram: rotated so frequency runs along X (matching the line plot below) and
-    // time runs along Y, with the newest row at the top. Image is (specPxW × columns),
-    // cached as a member and rebuilt only on geometry or data changes.
+    // time runs along Y, with the newest row at the bottom.
     auto specPxW = specArea.getWidth();
     if (specPxW > 0)
     {
-        bool dimsChanged = (specPxW != cachedSpecImageW || !cachedSpecImage.isValid());
-        if (dimsChanged)
-        {
-            cachedSpecImage = juce::Image(juce::Image::ARGB, specPxW, spectrogramColumns, false);
-            cachedSpecImageW = specPxW;
-        }
-        if (dimsChanged || snapVersion != lastPaintedSpectrumVersion)
-        {
-            std::vector<float> b0s(specPxW), b1s(specPxW);
-            for (int pcol = 0; pcol < specPxW; ++pcol)
-            {
-                auto t0 = pcol / (float)specPxW;
-                auto t1 = (pcol + 1) / (float)specPxW;
-                b0s[pcol] = binAt(freqAt(t0));
-                b1s[pcol] = binAt(freqAt(t1));
-            }
-            juce::Image::BitmapData bd(cachedSpecImage, juce::Image::BitmapData::writeOnly);
-            for (int prow = 0; prow < spectrogramColumns; ++prow)
-            {
-                // prow=columns-1 (bottom) = newest column; prow=0 (top) = oldest
-                auto idx = (paintNextColumn + prow) % spectrogramColumns;
-                auto *cdata = colDataAt(idx);
-                auto *line = (juce::PixelARGB *)bd.getLinePointer(prow);
-                for (int pcol = 0; pcol < specPxW; ++pcol)
-                {
-                    auto v = magInRange(cdata, b0s[pcol], b1s[pcol]);
-                    auto col = colorFor(v);
-                    line[pcol] = juce::PixelARGB(255, col.getRed(), col.getGreen(), col.getBlue());
-                }
-            }
-            lastPaintedSpectrumVersion = snapVersion;
-        }
-        g.drawImage(cachedSpecImage, specRect);
+        spectrogram.update(paintCols.data(), snapNumBins, paintNextColumn, snapVersion, specPxW,
+                           hostSampleRate, snapFftSize, stops);
+        g.drawImage(spectrogram.image, specRect);
     }
 
     auto dbToY = [&](float db)
@@ -504,7 +478,8 @@ void SpectrumAnalyzerComponent::paint(juce::Graphics &g)
             {
                 auto t0 = px / (float)pxW;
                 auto t1 = (px + 1) / (float)pxW;
-                auto v = magInRange(paintPeak.data(), binAt(freqAt(t0)), binAt(freqAt(t1)));
+                auto v =
+                    magInRange(paintPeak.data(), snapNumBins, binAt(freqAt(t0)), binAt(freqAt(t1)));
                 auto x = lineRect.getX() + t0 * lineW;
                 auto y = lineRect.getBottom() - v * lineRect.getHeight();
                 if (first)
@@ -529,7 +504,8 @@ void SpectrumAnalyzerComponent::paint(juce::Graphics &g)
             {
                 auto t0 = px / (float)pxW;
                 auto t1 = (px + 1) / (float)pxW;
-                auto v = magInRange(paintLine.data(), binAt(freqAt(t0)), binAt(freqAt(t1)));
+                auto v =
+                    magInRange(paintLine.data(), snapNumBins, binAt(freqAt(t0)), binAt(freqAt(t1)));
                 auto x = lineRect.getX() + t0 * lineW;
                 auto y = lineRect.getBottom() - v * lineRect.getHeight();
                 if (first)
