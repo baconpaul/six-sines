@@ -267,6 +267,52 @@ TEST_CASE("Tuning - a voice under 6 EDO sounds the 12-TET key the scale points a
     REQUIRE(maxDiff(expected, plain66) > 1e-2f);
 }
 
+TEST_CASE("Tuning - a bend follows the scale's intervals", "[tuning]")
+{
+    auto s = makeSineSynth();
+    std::string err;
+    REQUIRE(publishSclKbm(edo(6), "", s->tuningHandoff, err));
+    setTuningMode(*s, TM_SCL_KBM);
+    s->process(nullptr);
+
+    // a key is two semitones in 6 EDO, so a bend of n keys moves 2n
+    auto &tuning = s->monoValues.tuning;
+    for (float bend : {0.f, 1.f, 0.5f, -1.f, -2.25f})
+        REQUIRE(tuning.bentRetuningInSemitones(60, 0, bend) == Approx(2.f * bend).margin(1e-4));
+    REQUIRE(tuning.bentRetuningInSemitones(127, 0, 0.f) ==
+            Approx(tuning.retuningInSemitones(127, 0)));
+}
+
+TEST_CASE("Tuning - note expression bends follow the scale without MPE", "[tuning]")
+{
+    static constexpr int blocks{1024};
+
+    auto bent = [](Synth &s, int key, float semis)
+    {
+        s.voiceManager->processNoteOnEvent(0, 0, key, -1, 1.0f, 0.f);
+        s.voiceManager->routeNoteExpression(0, 0, key, -1, CLAP_NOTE_EXPRESSION_TUNING, semis);
+        std::vector<float> res;
+        for (int b = 0; b < blocks; ++b)
+        {
+            s.process(nullptr);
+            for (int i = 0; i < (int)s.blockSize; ++i)
+                res.push_back(s.output[0][i]);
+        }
+        return res;
+    };
+
+    auto reference = makeSineSynth();
+    auto expected = render(*reference, 72, blocks);
+
+    auto tuned = makeSineSynth();
+    std::string err;
+    REQUIRE(publishSclKbm(edo(6), "", tuned->tuningHandoff, err));
+    setTuningMode(*tuned, TM_SCL_KBM);
+    auto got = bent(*tuned, 64, 2.f);
+
+    REQUIRE(maxDiff(expected, got) < 1e-4f);
+}
+
 TEST_CASE("Tuning - the scale and mapping round-trip through DAW extra state", "[tuning]")
 {
     auto scl = edo(6);
@@ -338,6 +384,13 @@ TEST_CASE("Tuning - loading a patch leaves the session tuning alone", "[tuning]"
     REQUIRE(s->dawStateMain.main.sclText == edo(6));
     REQUIRE(s->monoValues.tuning.mode == TM_SCL_KBM);
     REQUIRE(s->monoValues.tuning.retuningInSemitones(66, 0) == Approx(6.f).margin(1e-4));
+}
+
+TEST_CASE("Tuning - the mts client name carries the track name", "[tuning]")
+{
+    REQUIRE(mtsClientName("") == "Six Sines");
+    REQUIRE(mtsClientName("Six Sines") == "Six Sines");
+    REQUIRE(mtsClientName("bass boogie") == "Six Sines bass boogie");
 }
 
 TEST_CASE("Tuning - the status name comes from the scale description", "[tuning]")

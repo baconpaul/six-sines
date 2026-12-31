@@ -95,6 +95,12 @@ struct Tuning
 
     // semitones away from 12-TET for this key; only meaningful when retunes()
     float retuningInSemitones(int key, int channel) const;
+
+    // bend plus retuning, with the bend following the scale's own intervals
+    float bentRetuningInSemitones(int key, int channel, float bend) const;
+
+    // the mts source has left this key unmapped
+    bool ignoresKey(int key, int channel) const;
 };
 
 /*
@@ -110,6 +116,9 @@ bool buildRetuneTable(const std::string &scl, const std::string &kbm, RetuneTabl
  */
 bool publishSclKbm(const std::string &scl, const std::string &kbm, TuningHandoff &handoff,
                    std::string &errorOut);
+
+// how an mts source lists us; an empty track name is fine
+std::string mtsClientName(const std::string &trackName);
 
 // seeds for the editor, both no-ops against any scale
 std::string twelveTETSclText();

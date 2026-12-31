@@ -25,7 +25,7 @@
 #include "tinyxml/tinyxml.h"
 #include "sst/plugininfra/paths.h"
 
-#include "libMTSClient.h"
+#include "MtsEspClient.h"
 
 #include <iostream>
 #include <new>
@@ -49,6 +49,7 @@ Synth::Synth(bool mo) : isMultiOut(mo), responder(*this), monoResponder(*this)
     useVoicePool<defaultBlockSize>();
     voiceManager = std::make_unique<voiceManager_t>(responder, monoResponder);
     monoValues.tuning.mtsClient = MTS_RegisterClient();
+    setTrackName({});
 
     for (int i = 0; i < numMacros; ++i)
     {
@@ -936,10 +937,15 @@ void Synth::applyPendingEngineChanges()
     updateVuEvery = (int32_t)(48000 * 2.5 / 60 / blockSize);
 }
 
+void Synth::setTrackName(const std::string &trackName)
+{
+    MTS_SetClientName(monoValues.tuning.mtsClient, mtsClientName(trackName).c_str());
+}
+
 void Synth::refreshMtsMaster()
 {
     monoValues.tuning.mtsHasMaster =
-        monoValues.tuning.mtsClient && MTS_HasMaster(monoValues.tuning.mtsClient);
+        monoValues.tuning.mtsClient && MTS_HasSource(monoValues.tuning.mtsClient);
 }
 
 void Synth::refreshTuning()

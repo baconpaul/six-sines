@@ -17,7 +17,7 @@
 
 #include <cmath>
 #include "Tunings.h"
-#include "libMTSClient.h"
+#include "MtsEspClient.h"
 
 namespace baconpaul::six_sines
 {
@@ -28,7 +28,7 @@ float Tuning::retuningInSemitones(int key, int channel) const
     {
     case TM_MTS:
         if (mtsHasMaster)
-            return (float)MTS_RetuningInSemitones(mtsClient, (char)key, (char)channel);
+            return (float)MTS_RetuningInSemitones(mtsClient, (char)key, (signed char)channel);
         break;
     case TM_SCL_KBM:
         if (sclKbm.valid)
@@ -38,6 +38,33 @@ float Tuning::retuningInSemitones(int key, int channel) const
         break;
     }
     return 0.f;
+}
+
+float Tuning::bentRetuningInSemitones(int key, int channel, float bend) const
+{
+    if (bend == 0.f)
+        return retuningInSemitones(key, channel);
+
+    // the client's own version also steps over unmapped keys
+    if (mode == TM_MTS && mtsHasMaster)
+    {
+        key = std::clamp(key, 0, RetuneTable::numKeys - 1);
+        return retuningInSemitones(key, channel) +
+               (float)MTS_RetunePitchExpression(mtsClient, (char)key, (signed char)channel, bend);
+    }
+
+    const float floatKey = (float)key + bend;
+    const int loKey = std::clamp((int)std::floor(floatKey), 0, RetuneTable::numKeys - 2);
+    const float frac = std::clamp(floatKey - (float)loKey, 0.f, 1.f);
+    return bend + (1.f - frac) * retuningInSemitones(loKey, channel) +
+           frac * retuningInSemitones(loKey + 1, channel);
+}
+
+bool Tuning::ignoresKey(int key, int channel) const
+{
+    if (mode != TM_MTS || !mtsHasMaster || key < 0 || key >= RetuneTable::numKeys)
+        return false;
+    return MTS_ShouldFilterNote(mtsClient, (char)key, (signed char)channel);
 }
 
 bool buildRetuneTable(const std::string &scl, const std::string &kbm, RetuneTable &out,
@@ -100,6 +127,15 @@ bool publishSclKbm(const std::string &scl, const std::string &kbm, TuningHandoff
     handoff.writeBuffer() = t;
     handoff.publish();
     return true;
+}
+
+std::string mtsClientName(const std::string &trackName)
+{
+    static const std::string base{"Six Sines"};
+    // some hosts name a track after its instrument
+    if (trackName.empty() || trackName == base)
+        return base;
+    return base + " " + trackName;
 }
 
 std::string twelveTETSclText()
