@@ -27,8 +27,9 @@ add_subdirectory(sst/sst-plugininfra)
 
 add_subdirectory(pffft EXCLUDE_FROM_ALL)
 
-add_library(mts-esp-client STATIC MTS-ESP/Client/libMTSClient.cpp)
-target_include_directories(mts-esp-client PUBLIC MTS-ESP/Client)
+add_library(mts-esp-client STATIC MTS-ESP/client/MtsEspClient.cpp)
+target_include_directories(mts-esp-client PUBLIC MTS-ESP/client)
+target_link_libraries(mts-esp-client PRIVATE ${CMAKE_DL_LIBS})
 
 set(CLAP_WRAPPER_DOWNLOAD_DEPENDENCIES TRUE CACHE BOOL "Get em")
 set(CLAP_WRAPPER_DONT_ADD_TARGETS TRUE CACHE BOOL "I'll targetize")

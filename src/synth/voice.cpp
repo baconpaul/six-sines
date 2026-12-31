@@ -140,34 +140,20 @@ template <size_t BS> void Voice<BS>::renderBlock()
 
     float retuneKey = voiceValues.key;
     const auto &tuning = monoValues.tuning;
+    const float bend =
+        voiceValues.mpeBendInSemisLag.v + voiceValues.noteExpressionTuningInSemisLag.v;
     if (tuning.retunes())
     {
-        if (monoValues.mpeActive)
-        {
-            // Interpolate the retuning across the two semitones the
-            // bent key straddles, so MPE bend tracks the local scale slope.
-            const float bend = voiceValues.mpeBendInSemisLag.v;
-            float floatKey = (float)voiceValues.key + bend;
-            int iFloatKey = (int)std::floor(floatKey);
-            int loKey = std::clamp(iFloatKey, 0, 126);
-            int hiKey = loKey + 1;
-            float frac = std::clamp(floatKey - (float)loKey, 0.f, 1.f);
-            float loRetune = tuning.retuningInSemitones(loKey, voiceValues.channel);
-            float hiRetune = tuning.retuningInSemitones(hiKey, voiceValues.channel);
-            retuneKey += bend + (1.f - frac) * loRetune + frac * hiRetune;
-        }
-        else
-        {
-            retuneKey += tuning.retuningInSemitones(voiceValues.key, voiceValues.channel);
-        }
+        // an mpe channel is per note, so it must not pick a multi-channel table
+        const int channel = monoValues.mpeActive ? -1 : voiceValues.channel;
+        retuneKey += tuning.bentRetuningInSemitones(voiceValues.key, channel, bend);
     }
     else
     {
-        retuneKey += voiceValues.mpeBendInSemisLag.v;
+        retuneKey += bend;
     }
     retuneKey += ((monoValues.pitchBend >= 0) ? out.bendUp : out.bendDown) * monoValues.pitchBend;
     retuneKey += voiceValues.portaDiff * voiceValues.portaSign;
-    retuneKey += voiceValues.noteExpressionTuningInSemisLag.v;
     retuneKey += out.fineTune * 0.01 + out.ftModNode.coarseTune + out.ftModNode.level * 2 +
                  out.ftModNode.coarseLevel;
 

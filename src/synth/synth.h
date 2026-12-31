@@ -373,6 +373,12 @@ struct Synth
     // once per host buffer: pull the patch's tables back into cache before the blocks read them
     void preloadTables(bool eventsPending);
     void refreshMtsMaster();
+    // [main]
+    void setTrackName(const std::string &trackName);
+    bool ignoresNoteOn(int key, int channel) const
+    {
+        return monoValues.tuning.ignoresKey(key, monoValues.mpeActive ? -1 : channel);
+    }
     // once per block: adopt a newly published scale
     void refreshTuning();
 

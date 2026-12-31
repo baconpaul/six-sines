@@ -17,7 +17,7 @@
 #include "filesystem/import.h"
 #include <cstdio>
 #include <sst/jucegui/layouts/ListLayout.h>
-#include "libMTSClient.h"
+#include "MtsEspClient.h"
 
 namespace baconpaul::six_sines::ui
 {
@@ -1090,8 +1090,13 @@ void PlayModeSubPanel::updateTuningStatus(bool force)
     default:
     {
         auto *cli = editor.mtsClient;
-        live = cli && MTS_HasMaster(cli);
-        if (live)
+        live = cli && MTS_HasSource(cli);
+        if (live && MTS_SourceIsBypassed(cli))
+        {
+            live = false;
+            text = "MTS Bypassed";
+        }
+        else if (live)
         {
             const char *name = MTS_GetScaleName(cli);
             text = (name && *name) ? std::string(name) : std::string("Connected");

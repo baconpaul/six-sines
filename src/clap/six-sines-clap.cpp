@@ -94,7 +94,18 @@ struct SixSinesClap : public plugHelper_t, sst::clap_juce_shim::EditorProvider
     bool init() noexcept override
     {
         embeddedHardware->init(_host.host());
+        trackInfoChanged();
         return true;
+    }
+
+    bool implementsTrackInfo() const noexcept override { return true; }
+    void trackInfoChanged() noexcept override
+    {
+        clap_track_info info{};
+        if (!_host.canUseTrackInfo() || !_host.trackInfoGet(&info))
+            return;
+        auto named = (info.flags & CLAP_TRACK_INFO_HAS_TRACK_NAME) != 0;
+        engine->setTrackName(named ? info.name : "");
     }
 
     bool activate(double sampleRate, uint32_t minFrameCount,
@@ -300,13 +311,19 @@ struct SixSinesClap : public plugHelper_t, sst::clap_juce_shim::EditorProvider
             case CLAP_EVENT_MIDI:
             {
                 auto mevt = reinterpret_cast<const clap_event_midi *>(nextEvent);
-                sst::voicemanager::applyMidi1Message(*vm, mevt->port_index, mevt->data);
+                auto *d = mevt->data;
+                auto isNoteOn = (d[0] & 0xF0) == 0x90 && d[2] != 0;
+                if (isNoteOn && engine->ignoresNoteOn(d[1], d[0] & 0x0F))
+                    break;
+                sst::voicemanager::applyMidi1Message(*vm, mevt->port_index, d);
             }
             break;
 
             case CLAP_EVENT_NOTE_ON:
             {
                 auto nevt = reinterpret_cast<const clap_event_note *>(nextEvent);
+                if (engine->ignoresNoteOn(nevt->key, nevt->channel))
+                    break;
                 vm->processNoteOnEvent(nevt->port_index, nevt->channel, nevt->key, nevt->note_id,
                                        nevt->velocity, 0.f);
             }
